@@ -5,7 +5,7 @@ import { ArrowLeft, Check, Copy, LoaderCircle, X } from 'lucide-react';
 import { api, fetchEnvironment, isMockApi } from '@/api/client';
 import { ROLES } from '@/data/roles';
 import { roleVars } from '@/lib/theme';
-import { readAttempt } from '@/lib/store';
+import { readAttempt, readLastOrder, saveLastOrder, clearLastOrder } from '@/lib/store';
 import { BrandButton, BrandLink } from '@/components/BrandButton';
 import MysteryCard from '@/components/MysteryCard';
 
@@ -40,12 +40,13 @@ export default function PayPage() {
     const ownGeneration = ++generation.current;
     setOrderNo(outTradeNo); setStage('confirming'); setError('');
     try {
-      for (let count = 0; count < 20; count += 1) {
+      // 支付宝回跳往往早于异步通知（实测约 1 分钟内到达），这段窗口要一直守住，避免用户以为没付成功而重复付款。
+      for (let count = 0; count < 40; count += 1) {
         const order = await api.getOrder(outTradeNo);
         if (!mounted.current || ownGeneration !== generation.current) return;
-        if (order.status === 'paid' && order.token) { navigate(`/c/${order.token}`, { replace: true }); return; }
-        if (order.status === 'closed' || order.status === 'refunded') throw new Error('订单已关闭，请重新创建');
-        if (count < 19) await wait(1500);
+        if (order.status === 'paid' && order.token) { clearLastOrder(); navigate(`/c/${order.token}`, { replace: true }); return; }
+        if (order.status === 'closed' || order.status === 'refunded') { clearLastOrder(); throw new Error('订单已关闭，请重新创建'); }
+        if (count < 39) await wait(2000);
       }
       if (!mounted.current || ownGeneration !== generation.current) return;
       setStage('idle'); setError('支付结果仍在确认中，可点击按钮继续查询');
@@ -56,11 +57,15 @@ export default function PayPage() {
   };
 
   useEffect(() => {
-    const returningOrder = params.get('out_trade_no') || params.get('order_no') || params.get('trade_no');
+    // 回跳参数可能被支付宝去掉，或页面从浏览器缓存里恢复，因此用本地记下的最近订单兜底续查。
+    const returningOrder = params.get('out_trade_no') || params.get('order_no') || params.get('trade_no') || readLastOrder();
     if (!returningOrder) return;
     const timer = window.setTimeout(() => { void followOrder(returningOrder); }, 0);
-    return () => window.clearTimeout(timer);
-    // 仅处理支付宝回跳时携带的订单号
+    // 浏览器「后退」从缓存恢复时不会再触发上面的 effect，需要补一次续查
+    const onShow = (event: PageTransitionEvent) => { if (event.persisted) void followOrder(returningOrder); };
+    window.addEventListener('pageshow', onShow);
+    return () => { window.clearTimeout(timer); window.removeEventListener('pageshow', onShow); };
+    // 仅处理支付宝回跳与本地最近订单
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
@@ -73,9 +78,9 @@ export default function PayPage() {
     actionLock.current = true; setStage('creating'); setError('');
     try {
       const order = await api.createOrder(attempt.id);
-      setOrderNo(order.outTradeNo);
+      setOrderNo(order.outTradeNo); saveLastOrder(order.outTradeNo);
       const existing = await api.getOrder(order.outTradeNo);
-      if (existing.status === 'paid' && existing.token) { navigate(`/c/${existing.token}`); return; }
+      if (existing.status === 'paid' && existing.token) { clearLastOrder(); navigate(`/c/${existing.token}`); return; }
       if (!isMockApi) { window.location.assign(order.payUrl); return; }
       setStage('sheet');
     } catch (reason) { setError(reason instanceof Error ? reason.message : '订单创建失败'); setStage('idle'); }
@@ -87,10 +92,17 @@ export default function PayPage() {
     actionLock.current = true; setStage('confirming'); setError('');
     try {
       const order = await api.confirmMockPayment(orderNo);
-      if (order.status === 'paid' && order.token) navigate(`/c/${order.token}`);
+      if (order.status === 'paid' && order.token) { clearLastOrder(); navigate(`/c/${order.token}`); }
       else await followOrder(orderNo);
     } catch (reason) { setError(reason instanceof Error ? reason.message : '模拟支付失败'); setStage('sheet'); }
     finally { actionLock.current = false; }
+  };
+
+  /** 停止等待支付宝确认：只中断本次轮询，订单本身不动，可重新发起支付。 */
+  const stopWaiting = () => {
+    generation.current += 1; clearLastOrder();
+    setStage('idle'); setError('已取消查询，订单未付款。你可以重新发起支付。');
+    window.setTimeout(() => payButton.current?.focus(), 0);
   };
 
   const cancel = async () => {
@@ -121,6 +133,7 @@ export default function PayPage() {
 
       {isWeChat && <div className="mt-5 rounded-2xl border border-border bg-card/70 p-4"><p className="text-body text-foreground">微信内无法直接唤起支付宝。请复制本页链接，到系统浏览器打开。</p><BrandButton variant="secondary" onClick={copyForBrowser} className="mt-3 w-full"><Copy size={17} />{copied ? '链接已复制' : '复制本页链接'}</BrandButton></div>}
       {error && <p role="alert" className={`mt-4 rounded-xl border p-4 text-label ${error.includes('已取消') || error.includes('确认中') ? 'border-border bg-card/70 text-foreground' : 'border-destructive/30 bg-destructive/10 text-destructive'}`}>{error}</p>}
+      {stage === 'confirming' && <div className="mt-4 rounded-xl border border-border bg-card/70 p-4"><p className="text-label text-foreground">已提交支付，正在向支付宝确认结果（通常几秒内完成），请不要重复付款。</p><div className="mt-2 flex flex-wrap items-center gap-x-5 gap-y-1"><Link to="/mine" className="inline-flex min-h-11 items-center text-label text-[var(--role-accent)] underline">先去「我的收藏」查看</Link><button type="button" onClick={stopWaiting} className="min-h-11 text-label text-muted-foreground">不等了，重新发起</button></div></div>}
 
       <BrandButton ref={payButton} onClick={startPay} disabled={stage === 'creating' || stage === 'confirming'} className="mt-6 w-full">
         {(stage === 'creating' || stage === 'confirming') && <LoaderCircle size={19} className="animate-spin" />}

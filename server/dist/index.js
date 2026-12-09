@@ -752,6 +752,64 @@ function openDb(dbPath) {
   return db;
 }
 
+// src/gzip.ts
+import zlib from "node:zlib";
+var COMPRESSIBLE = /^(?:text\/|application\/(?:javascript|json|xml|xhtml\+xml|manifest\+json)|image\/svg\+xml)/i;
+var MIN_BYTES = 1024;
+var cache = /* @__PURE__ */ new Map();
+var CACHE_LIMIT = 60;
+function cacheKey(req, length) {
+  return `${req.originalUrl}|${length}`;
+}
+function gzipResponses() {
+  return (req, res, next) => {
+    if (req.method !== "GET" && req.method !== "HEAD") {
+      next();
+      return;
+    }
+    if (!/\bgzip\b/i.test(String(req.headers["accept-encoding"] ?? ""))) {
+      next();
+      return;
+    }
+    const chunks = [];
+    let ended = false;
+    const origEnd = res.end.bind(res);
+    res.write = ((chunk, encoding) => {
+      if (chunk) chunks.push(Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk, typeof encoding === "string" ? encoding : "utf8"));
+      return true;
+    });
+    res.end = ((chunk, encoding, callback) => {
+      if (ended) return res;
+      ended = true;
+      if (chunk && typeof chunk !== "function") {
+        chunks.push(Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk, typeof encoding === "string" ? encoding : "utf8"));
+      }
+      const finish = typeof chunk === "function" ? chunk : typeof encoding === "function" ? encoding : typeof callback === "function" ? callback : void 0;
+      const payload = Buffer.concat(chunks);
+      const type = String(res.getHeader("Content-Type") ?? "");
+      const compressible = res.statusCode === 200 && payload.length >= MIN_BYTES && COMPRESSIBLE.test(type);
+      if (!compressible) {
+        res.setHeader("Content-Length", String(payload.length));
+        origEnd(payload, finish);
+        return res;
+      }
+      const key = cacheKey(req, payload.length);
+      let entry2 = cache.get(key);
+      if (!entry2) {
+        entry2 = { gzip: zlib.gzipSync(payload, { level: 6 }), sourceLength: payload.length };
+        if (cache.size >= CACHE_LIMIT) cache.clear();
+        cache.set(key, entry2);
+      }
+      res.setHeader("Content-Encoding", "gzip");
+      res.setHeader("Vary", "Accept-Encoding");
+      res.setHeader("Content-Length", String(entry2.gzip.length));
+      origEnd(entry2.gzip, finish);
+      return res;
+    });
+    next();
+  };
+}
+
 // src/payment/mock.ts
 function createMockProvider(publicUrl) {
   const paid = /* @__PURE__ */ new Set();
@@ -979,6 +1037,7 @@ function createApp(config, db = openDb(config.dbPath), provider = createProvider
     res.set(SECURITY_HEADERS);
     next();
   });
+  app.use(gzipResponses());
   const json = express.json({ limit: "32kb" });
   const writeLimit = rateLimit(6e4, 30);
   const page = (title, body) => `<!doctype html><html lang="zh-CN"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>${title}</title><style>body{margin:0;min-height:100vh;display:grid;place-items:center;background:#f3f0e9;color:#272923;font-family:-apple-system,'PingFang SC','Noto Sans SC',sans-serif;padding:24px;text-align:center}main{max-width:420px}h1{font-size:22px;margin:0 0 12px}p{line-height:1.7;color:#5d6158}a,button{display:inline-block;margin-top:20px;padding:14px 28px;border:0;border-radius:999px;background:#465147;color:#fff;font-size:16px;text-decoration:none;cursor:pointer}</style></head><body><main>${body}</main></body></html>`;

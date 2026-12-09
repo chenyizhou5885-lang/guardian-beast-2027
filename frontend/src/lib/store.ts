@@ -2,7 +2,7 @@ import type { QuizResult } from './scoring';
 import type { RoleCode } from '@/data/roles';
 
 const NS = 'guardian-beast-2027';
-const KEYS = { result: `${NS}:result`, cards: `${NS}:cards`, orders: `${NS}:orders`, quiz: `${NS}:quiz` };
+const KEYS = { result: `${NS}:result`, cards: `${NS}:cards`, orders: `${NS}:orders`, quiz: `${NS}:quiz`, lastOrder: `${NS}:last-order` };
 
 export interface StoredAttempt extends QuizResult { id: string }
 export type OrderStatus = 'pending' | 'paid' | 'closed' | 'refunding' | 'refunded';
@@ -43,6 +43,16 @@ export function saveOrder(order: StoredOrder): void {
 }
 export const findOrder = (outTradeNo: string) => listOrders().find((order) => order.outTradeNo === outTradeNo) ?? null;
 export const findPendingOrder = (attemptId: string) => listOrders().find((order) => order.attemptId === attemptId && order.status === 'pending') ?? null;
+
+/** 最近一次发起支付的订单号：真实接口模式下支付宝回跳可能丢失查询参数，用它兜底续查；超过 15 分钟不再续查。 */
+export function readLastOrder(): string | null {
+  const saved = read<{ outTradeNo?: string; at?: number } | null>(KEYS.lastOrder, null);
+  if (!saved?.outTradeNo) return null;
+  if (Date.now() - (saved.at ?? 0) > 15 * 60_000) return null;
+  return saved.outTradeNo;
+}
+export const saveLastOrder = (outTradeNo: string) => write(KEYS.lastOrder, { outTradeNo, at: Date.now() });
+export function clearLastOrder(): void { try { localStorage.removeItem(KEYS.lastOrder); } catch { /* 无痕模式忽略 */ } }
 
 export function createToken(): string {
   const alphabet = 'abcdefghijkmnpqrstuvwxyz23456789';

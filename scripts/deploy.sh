@@ -77,7 +77,7 @@ ALIPAY_SANDBOX=false
 EMAIL_FROM=守护神兽 2027 <no-reply@localhost>
 EOF
 elif [ "$MODE" = "sandbox" ]; then
-  $SSH "$REMOTE" "cat > $APP_DIR/.env && chmod 600 $APP_DIR/.env && chmod 600 $APP_DIR/server/.alipay-sandbox.json" <<EOF
+  $SSH "$REMOTE" "cat > $APP_DIR/.env && chmod 600 $APP_DIR/.env && chmod 600 $APP_DIR/server/.alipay-sandbox.json && chown guardian:guardian $APP_DIR/server/.alipay-sandbox.json" <<EOF
 NODE_ENV=test
 PORT=80
 PUBLIC_URL=$PUBLIC_URL

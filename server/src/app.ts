@@ -7,6 +7,7 @@ import { ApiError, GuardianStore } from './store';
 import { Mailer } from './mailer';
 import { publicStatus, type Config } from './config';
 import { openDb, type Db } from './db';
+import { gzipResponses } from './gzip';
 import { createMockProvider } from './payment/mock';
 import { buildPayForm, createPagePayProvider, verifyPagePayNotify } from './payment/pagepay';
 import { createNowPayProvider } from './payment/nowpay';
@@ -58,6 +59,7 @@ export function createApp(config: Config, db = openDb(config.dbPath), provider =
   app.disable('x-powered-by');
   app.set('trust proxy', config.env === 'production' ? 1 : false);
   app.use((req, res, next) => { res.set(SECURITY_HEADERS); next(); });
+  app.use(gzipResponses());
 
   const json = express.json({ limit: '32kb' });
   const writeLimit = rateLimit(60_000, 30);
