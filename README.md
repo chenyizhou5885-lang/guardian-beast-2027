@@ -43,5 +43,6 @@ cd frontend && npm test   # 前端计分与接口测试
 
 ## 分支
 
-- `main`：已验收的前端版本（标签 `frontend-accepted`）。
-- `backend-integration`：后端接入、独立部署与品牌化。
+- `release-2027`：唯一的开发基准分支，包含已验收的前端、后端接入、独立部署配置与品牌化。
+- 标签 `frontend-accepted`：指向已验收前端版本对应的提交，仅作留档。
+- 旧的 `main`、`backend-integration` 分支不再使用。
