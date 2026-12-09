@@ -2,6 +2,7 @@ import { useState } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { ArrowRight, RefreshCw, Share2 } from 'lucide-react';
 import { motion } from 'framer-motion';
+import { isMockApi } from '@/api/client';
 import { ROLES } from '@/data/roles';
 import { basePath, silhouetteImage } from '@/lib/asset';
 import { roleVars } from '@/lib/theme';
@@ -62,7 +63,7 @@ export default function ResultPage() {
           <div><span className="display-serif mx-auto block text-heading text-[var(--role-accent)]">藏</span><span className="mt-2 block">数字收藏卡</span></div>
         </div>
         <BrandButton onClick={() => navigate('/pay')} className="mt-6 w-full px-3">6.88元 · 收下我的守护神兽<ArrowRight size={18} /></BrandButton>
-        <p className="mt-3 text-caption text-muted-foreground">一次性购买 · 非订阅 · 体验版为模拟支付，不会扣款</p>
+        <p className="mt-3 text-caption text-muted-foreground">{isMockApi ? '一次性购买 · 非订阅 · 体验版为模拟支付，不会扣款' : '一次性购买 · 非订阅 · 支付宝收款，支付成功后立即揭晓'}</p>
       </section>
 
       <div className="mt-5 grid grid-cols-2 gap-3">
