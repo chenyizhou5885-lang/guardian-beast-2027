@@ -4,14 +4,15 @@
 
 | 项目 | 状态 | 证据 |
 |---|---|---|
-| 独立部署 | 已上线 | `http://47.76.108.105`，`/api/health` 返回 `payment_mode=sandbox` |
+| 独立部署 | 已上线 | `https://guardian2027.online`（主）与 `http://47.76.108.105`（兜底） |
 | 支付宝沙箱全链路 | 已通过（2 笔） | 订单 `GBMXFUPKI…`、`GBMXFV9UWLN…` 均 `paid`，发卡 `GB2027-WEALTH-00002`、`GB2027-WISDOM-00001` |
 | 支付宝扫码授权 | 已通过 | scope `app:all,fast_instant_trade_pay:write` + MCC `A0007_B0125` 校验通过 |
 | 电脑网站支付签约 | **已签约并生效** | 2026-12-09 17:10 由官方接口复核：`SIGN_STATUS=SIGNED_EFFECTIVE`、`FLOW:PC_WEB_SIGNED` |
 | 正式应用 | **已创建设钥并已提审，等待审核** | appId `2021007130630648`；17:12 应用公钥确认通过（双公钥 guard 通过），`APPLICATION_AUDIT_RESULT=SUBMITTED`、`FLOW:AUDIT_SUBMITTED` |
 | 支付宝公钥（生产用） | 已导出 | `~/.config/2021007130630648-alipayPublicKey.keytext`（仅路径，不落库、不复述内容） |
 | 应用私钥 | 待你本人配置 | 由你在安全入口填写，不经过对话 |
-| 独立域名 / HTTPS | 未开始 | 需先购买域名并实名 |
+| 独立域名 / HTTPS | **已上线** | `https://guardian2027.online`（阿里云 NS `dns7/dns8.hichina.com`，A → `47.76.108.105`）；Let's Encrypt 证书 `CN=guardian2027.online`，有效期 2026-12-09→2027-03-09，certbot 自动续期；nginx 反代 8080，`http://47.76.108.105` 保留为 IP 兜底入口 |
+| 正式收款（生产模式） | **已切换** | `/api/health` → `payment_mode=production`、`is_real_money=true`；支付表单指向 `openapi.alipay.com`，`app_id=2021007130630648`，`notify_url=https://guardian2027.online/api/notify` |
 | 邮件发送链路（代码层） | 已实测通过 | 本地起真实 SMTP 收信服务，跑通「下单→付款→发卡→填邮箱→真实 SMTP 投递→收到邮件→链接 200」；断线时返回 502 且标记 failed，60 秒后自动重试补发成功 |
 | 邮件真实送达（对真人） | 未打通 | 线上仍 `email_mode=log`；需阿里云邮件推送开通 + `SMTP_URL`。页面已改为如实提示「不会真的收到邮件」并给出可复制的专属链接（17:20 已部署），不再显示「已寄出」 |
 | 前端性能 | 已优化 | 主包 gzip 后 458KB → 149KB |
