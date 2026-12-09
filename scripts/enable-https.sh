@@ -30,14 +30,14 @@ if [ -n "$SERVER_IP" ] && [ -n "$RESOLVED" ] && [ "$SERVER_IP" != "$RESOLVED" ];
   exit 1
 fi
 
-log "2/5 安装 nginx 与 certbot"
-$SSH "$REMOTE" "apt-get update -qq && DEBIAN_FRONTEND=noninteractive apt-get install -y -qq nginx certbot python3-certbot-nginx >/dev/null && nginx -v"
-
-log "3/5 应用改为 127.0.0.1:8080 + 公网地址改成 https 域名"
+log "2/5 应用先退到 127.0.0.1:8080 + 公网地址改成 https 域名（必须先做，否则 nginx 抢不到 80 端口）"
 $SSH "$REMOTE" "test -f $APP_DIR/.env && \
   sed -i -E 's#^PORT=.*#PORT=8080#; s#^PUBLIC_URL=.*#PUBLIC_URL=https://$DOMAIN#' $APP_DIR/.env && \
   sed -i -E 's#^PUBLIC_URL=.*#PUBLIC_URL=https://$DOMAIN#' $APP_DIR/.env && \
   systemctl restart guardian-beast && sleep 2 && curl -fsS http://127.0.0.1:8080/api/health"
+
+log "3/5 安装 nginx 与 certbot"
+$SSH "$REMOTE" "apt-get update -qq && DEBIAN_FRONTEND=noninteractive apt-get install -y -qq nginx certbot python3-certbot-nginx >/dev/null && nginx -v"
 
 log "4/5 配置 nginx 反向代理"
 $SSH "$REMOTE" "cat > /etc/nginx/sites-available/guardian-beast <<'NGINX'
