@@ -1,0 +1,25 @@
+{
+  "app": {
+    "id": "app_17kkr8vw6b2",
+    "online_url": "https://xawsg9x5os2.doubao.link/app/app_17kkr8vw6b2"
+  },
+  "build": {
+    "command": [
+      "npm",
+      "run",
+      "build"
+    ],
+    "output": "dist/output",
+    "output_cdn": "dist/output_resource"
+  },
+  "dev": {
+    "command": [
+      "npm",
+      "run",
+      "dev"
+    ],
+    "port": 5173
+  },
+  "stack": "react-standard-webapp",
+  "version": "0.1.3"
+}
