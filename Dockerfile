@@ -20,5 +20,5 @@ COPY --from=build /app/frontend/dist/output frontend/dist/output
 RUN mkdir -p /app/data && chown -R node:node /app
 USER node
 EXPOSE 8787
-HEALTHCHECK --interval=30s --timeout=5s CMD wget -qO- http://127.0.0.1:8787/api/health || exit 1
+HEALTHCHECK --interval=30s --timeout=5s CMD node -e "fetch('http://127.0.0.1:8787/api/health').then(r=>process.exit(r.ok?0:1),()=>process.exit(1))"
 CMD ["node", "server/dist/index.js"]
