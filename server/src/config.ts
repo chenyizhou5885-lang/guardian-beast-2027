@@ -1,0 +1,94 @@
+/**
+ * 运行配置。所有密钥只从环境变量读取，缺失时在启动阶段直接报错，不使用示例值兜底。
+ */
+export type PaymentProviderName = 'pagepay' | 'nowpay' | 'mock';
+
+export interface Config {
+  env: 'development' | 'test' | 'production';
+  port: number;
+  publicUrl: string;
+  dataDir: string;
+  dbPath: string;
+  price: string;
+  productName: string;
+  orderTtlMinutes: number;
+  payment: PaymentProviderName;
+  /** 对用户展示的支付环境：production 才代表真实收款。 */
+  paymentMode: 'mock' | 'sandbox' | 'production';
+  emailMode: 'smtp' | 'log';
+  alipay: { appId: string; privateKey: string; alipayPublicKey: string; gateway: string; sellerId: string };
+  nowpay: { productId: string; skuId: string };
+  smtpUrl: string;
+  emailFrom: string;
+  frontendDist: string;
+}
+
+function required(name: string): string {
+  const value = process.env[name]?.trim();
+  if (!value) throw new Error(`缺少环境变量 ${name}`);
+  return value;
+}
+
+function cleanUrl(value: string): string {
+  return value.replace(/\/+$/, '');
+}
+
+export function loadConfig(env = process.env): Config {
+  const nodeEnv = env.NODE_ENV ?? 'development';
+  const environment = nodeEnv === 'production' ? 'production' : nodeEnv === 'test' ? 'test' : 'development';
+  const dataDir = env.DATA_DIR ?? './data';
+  const payment = (env.PAYMENT_PROVIDER ?? 'mock') as PaymentProviderName;
+  if (!['pagepay', 'nowpay', 'mock'].includes(payment)) throw new Error(`PAYMENT_PROVIDER 不合法：${payment}`);
+
+  const sandbox = payment !== 'mock' && env.ALIPAY_SANDBOX === 'true';
+  if (payment === 'mock' && environment === 'production' && env.ALLOW_MOCK_PAYMENT !== 'true') {
+    throw new Error('生产环境不允许模拟支付；如需部署测试站，请显式设置 ALLOW_MOCK_PAYMENT=true 并保留测试环境标识');
+  }
+  if (payment === 'mock' && environment !== 'development' && env.ALLOW_MOCK_PAYMENT !== 'true') {
+    throw new Error('非本地环境使用模拟支付需显式设置 ALLOW_MOCK_PAYMENT=true');
+  }
+
+  const alipay = {
+    appId: payment === 'mock' ? '' : required('ALIPAY_APP_ID'),
+    privateKey: payment === 'mock' ? '' : required('ALIPAY_PRIVATE_KEY'),
+    alipayPublicKey: payment === 'mock' ? '' : required('ALIPAY_PUBLIC_KEY'),
+    gateway: env.ALIPAY_GATEWAY?.trim() || (sandbox ? 'https://openapi-sandbox.dl.alipaydev.com/gateway.do' : 'https://openapi.alipay.com/gateway.do'),
+    sellerId: env.ALIPAY_SELLER_ID?.trim() ?? '',
+  };
+  const smtpUrl = env.SMTP_URL?.trim() ?? '';
+  const emailMode = smtpUrl ? 'smtp' : 'log';
+  if (environment === 'production' && emailMode === 'log') {
+    throw new Error('生产环境必须配置 SMTP_URL，否则邮件不会真实发出');
+  }
+
+  return {
+    env: environment,
+    port: Number(env.PORT ?? 8787),
+    publicUrl: cleanUrl(env.PUBLIC_URL ?? `http://localhost:${env.PORT ?? 8787}`),
+    dataDir,
+    dbPath: env.DB_PATH ?? `${dataDir}/guardian.sqlite`,
+    price: env.PRICE ?? '6.88',
+    productName: env.PRODUCT_NAME ?? '守护神兽 2027 · 专属数字收藏卡',
+    orderTtlMinutes: Number(env.ORDER_TTL_MINUTES ?? 30),
+    payment,
+    paymentMode: payment === 'mock' ? 'mock' : sandbox ? 'sandbox' : 'production',
+    emailMode,
+    alipay,
+    nowpay: { productId: payment === 'nowpay' ? required('NOWPAY_PRODUCT_ID') : (env.NOWPAY_PRODUCT_ID ?? ''), skuId: env.NOWPAY_SKU_ID?.trim() ?? '' },
+    smtpUrl,
+    emailFrom: env.EMAIL_FROM?.trim() || '守护神兽 2027 <no-reply@localhost>',
+    frontendDist: env.FRONTEND_DIST ?? '../frontend/dist',
+  };
+}
+
+/** 管理后台/接口都不返回密钥，这里仅输出可公开的状态。 */
+export function publicStatus(config: Config) {
+  return {
+    product: config.productName,
+    price: config.price,
+    payment_provider: config.payment,
+    payment_mode: config.paymentMode,
+    email_mode: config.emailMode,
+    is_real_money: config.paymentMode === 'production',
+  };
+}

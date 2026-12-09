@@ -46,7 +46,7 @@ npm run build
 | `getCard(token)` | generating → ready | `GET /api/card/:token` | 支持扁平 `{ status, code, share_code, card_image_url }`；最多等待 30 秒 |
 | `retryCard(token)` | failed → generating | `POST /api/card/:token/retry` | 前端为失败恢复保留的补充约定；开发计划未单列此路径，后端需确认或改为管理后台任务 |
 | `submitEmail(token,email)` | 校验 + accepted／failed | `POST /api/email` | `{ token, email }`；选填，不作为领取前置条件 |
-| `getShareRole(shareCode)` | 本地分享码 → Role | `GET /api/share/:code` | 完整角色只在已付费分享场景返回 |
+| `getShareRole(shareCode)` | 本地分享码 → Role | `GET /api/role/:shareCode` | 完整角色只在已付费分享场景返回 |
 | 收藏卡 PNG | 前端 Canvas | `GET /api/c/:token.png` | 生产由后端生成并校验权益，可作为下载与 og:image |
 | 无前端直接调用 | — | `POST /api/notify` | 服务端支付宝回调，验签、幂等和金额校验 |
 | 无前端直接调用 | — | `POST /api/refund` | 服务端退款，失败人工对账 |

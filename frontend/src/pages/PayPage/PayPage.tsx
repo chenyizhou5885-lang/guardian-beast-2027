@@ -2,7 +2,7 @@ import { useEffect, useRef, useState } from 'react';
 import { Link, useNavigate, useSearchParams } from 'react-router-dom';
 import { AnimatePresence, motion } from 'framer-motion';
 import { ArrowLeft, Check, Copy, LoaderCircle, X } from 'lucide-react';
-import { api, isMockApi } from '@/api/client';
+import { api, fetchEnvironment, isMockApi } from '@/api/client';
 import { ROLES } from '@/data/roles';
 import { roleVars } from '@/lib/theme';
 import { readAttempt } from '@/lib/store';
@@ -10,6 +10,8 @@ import { BrandButton, BrandLink } from '@/components/BrandButton';
 import MysteryCard from '@/components/MysteryCard';
 
 type Stage = 'idle' | 'creating' | 'sheet' | 'confirming';
+/** 真实接口模式下向服务端确认是否为真实收款；模拟接口模式固定为否。 */
+const loadRealMoneyFlag = isMockApi ? null : async () => (await fetchEnvironment()).is_real_money;
 const wait = (ms: number) => new Promise<void>((resolve) => window.setTimeout(resolve, ms));
 
 export default function PayPage() {
@@ -25,6 +27,12 @@ export default function PayPage() {
   const mounted = useRef(true);
   const payButton = useRef<HTMLButtonElement>(null);
   const isWeChat = /MicroMessenger/i.test(navigator.userAgent);
+  const [realMoney, setRealMoney] = useState(!isMockApi);
+  useEffect(() => {
+    let active = true;
+    loadRealMoneyFlag?.().then((value) => { if (active) setRealMoney(value); }).catch(() => undefined);
+    return () => { active = false; };
+  }, []);
 
   useEffect(() => () => { mounted.current = false; generation.current += 1; }, []);
 
@@ -118,7 +126,7 @@ export default function PayPage() {
         {(stage === 'creating' || stage === 'confirming') && <LoaderCircle size={19} className="animate-spin" />}
         {stage === 'creating' ? '正在创建订单' : stage === 'confirming' ? '正在确认支付结果' : error.includes('确认中') ? '继续查询支付结果' : isMockApi ? '模拟支付 ¥ 6.88' : '支付宝支付 ¥ 6.88'}
       </BrandButton>
-      <p className="mt-3 text-center text-caption text-muted-foreground">体验版未接入真实支付宝，不会发生任何扣款</p>
+      <p className="mt-3 text-center text-caption text-muted-foreground">{isMockApi ? '体验版未接入真实支付宝，不会发生任何扣款' : realMoney ? '由支付宝提供收款服务，支付确认后立即揭晓' : '测试环境：当前为模拟或沙箱支付，不会发生真实扣款'}</p>
 
       <AnimatePresence>{stage === 'sheet' && <motion.div className="fixed inset-0 z-50 flex items-end justify-center bg-black/45 backdrop-blur-sm" initial={{ opacity: 0 }} animate={{ opacity: 1 }} exit={{ opacity: 0 }}>
         <motion.div role="dialog" aria-modal="true" aria-label="模拟支付确认" className="safe-bottom w-full max-w-[480px] rounded-t-[30px] bg-popover px-6 pt-5" initial={{ y: '100%' }} animate={{ y: 0 }} exit={{ y: '100%' }} transition={{ type: 'spring', damping: 28, stiffness: 300 }} onKeyDown={(event) => { if (event.key === 'Escape') void cancel(); }}>

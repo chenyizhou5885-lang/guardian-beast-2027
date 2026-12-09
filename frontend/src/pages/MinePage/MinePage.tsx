@@ -2,6 +2,7 @@ import { useState } from 'react';
 import { Link, useNavigate } from 'react-router-dom';
 import { ArrowRight, Search } from 'lucide-react';
 import { ROLES, ROLE_ORDER } from '@/data/roles';
+import { isMockApi } from '@/api/client';
 import { beastImage } from '@/lib/asset';
 import { roleVars } from '@/lib/theme';
 import { findOrder, listCards } from '@/lib/store';
@@ -27,7 +28,7 @@ export default function MinePage() {
 
       <section className="mt-8 rounded-[24px] border border-border/70 p-5"><h2 className="display-serif text-heading">找回收藏</h2><p className="mt-2 text-body leading-7 text-muted-foreground">输入付款后的专属链接；体验版也支持本机模拟订单号。正式版将由服务端恢复订单。</p><form onSubmit={recover} className="mt-4 flex gap-2"><label htmlFor="restore-card" className="sr-only">专属链接或订单号</label><input id="restore-card" value={restore} onChange={(event) => setRestore(event.target.value)} placeholder="粘贴专属链接或订单号" className="h-14 min-w-0 flex-1 rounded-2xl border border-input bg-background/50 px-4 text-body" /><button type="submit" aria-label="找回收藏" className="flex h-14 w-14 shrink-0 items-center justify-center rounded-2xl bg-primary text-primary-foreground"><Search size={20} /></button></form>{error && <p role="alert" className="mt-2 text-label text-destructive">{error}</p>}</section>
 
-      <details className="mt-5 rounded-[24px] border border-border/60 p-5"><summary className="min-h-11 cursor-pointer content-center text-label text-muted-foreground">体验版导览 · 查看九款付费结果页</summary><div className="mt-4 grid grid-cols-2 gap-2 min-[375px]:grid-cols-3">{ROLE_ORDER.map((code) => <Link key={code} to={`/c/demo-${code}`} className="flex min-h-11 items-center justify-between rounded-xl bg-secondary/60 px-3 py-3 text-label text-secondary-foreground"><span>{ROLES[code].beast}</span><ArrowRight size={16} /></Link>)}</div></details>
+      {isMockApi && <details className="mt-5 rounded-[24px] border border-border/60 p-5"><summary className="min-h-11 cursor-pointer content-center text-label text-muted-foreground">体验版导览 · 查看九款付费结果页</summary><div className="mt-4 grid grid-cols-2 gap-2 min-[375px]:grid-cols-3">{ROLE_ORDER.map((code) => <Link key={code} to={`/c/demo-${code}`} className="flex min-h-11 items-center justify-between rounded-xl bg-secondary/60 px-3 py-3 text-label text-secondary-foreground"><span>{ROLES[code].beast}</span><ArrowRight size={16} /></Link>)}</div></details>}
       <BrandButton variant="quiet" onClick={() => navigate('/')} className="mt-5 w-full">返回首页</BrandButton>
     </div>
   );

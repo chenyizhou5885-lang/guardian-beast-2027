@@ -1,105 +1,47 @@
-# 项目技术规范
+# 守护神兽 2027
 
-## 技术栈
+年度守护测评与专属数字收藏卡。用户完成 12 道题得到免费属性结果，支付 6.88 元后揭晓守护神兽并获得专属收藏页面与邮件交付。
 
-- 前端: React 19 + TypeScript
-- 样式: Tailwind CSS v4
-- UI 组件: shadcn/ui `import { Button } from "@/components/ui/button";`
-- 图标: lucide-react `import { SearchIcon } from "lucide-react";`
-- 图表: echarts-for-react `import ReactECharts from "echarts-for-react";`
-- 动画: framer-motion `import { motion } from "framer-motion";`
-- 路由: react-router-dom `import { Link, useNavigate } from "react-router-dom";`
+## 目录
 
----
+| 路径 | 内容 |
+| --- | --- |
+| `frontend/` | React 19 + Vite + TypeScript 前端（已验收版本，`main` 分支保存原始状态） |
+| `server/` | Node.js 22 后端：测评计分、订单、支付宝支付、收藏卡、邮件 |
+| `docs/DEPLOY.md` | 部署架构、环境变量、域名与备案、支付宝开通条件 |
+| `docs/ACCEPTANCE.md` | 测试记录、已验证与未验证事项 |
 
-## 目录结构
+## 本地运行
 
-```
-src/
-├── index.tsx            # 入口（勿修改）
-├── app.tsx              # 路由配置（仅在 <Routes> 内增删 <Route>）
-├── index.css            # 全局样式 + 主题变量
-├── components/          # 基础 UI 组件（禁止存放业务组件）
-│   ├── layout.tsx       # 全局布局容器（含 <Outlet />）
-│   └── ui/              # shadcn/ui 内置组件（勿修改）
-├── pages/               # 页面模块（每个页面一个目录）
-│   ├── <PageName>/      # 页面目录示例
-│   │   ├── PageName.tsx        # 页面入口文件与目录同名
-│   │   └── components/         # 页面专属组件
-│   └── NotFoundPage/
-│       └── NotFoundPage.tsx
-├── hooks/               # 自定义 Hooks
-└── lib/                 # 工具函数（cn() 等）
+要求 Node.js ≥ 22.18。
 
-public/                  # 静态资源（dev server 原样服务；构建后随 dist/output 同源部署）
+```bash
+cd frontend && npm ci && STANDALONE_BUILD=true VITE_API_MODE=real npm run build
+cd ../server && npm ci && npm run build
+# 复制 server/.env.example 为 server/.env 并填写；本地联调可用 PAYMENT_PROVIDER=mock
+npm start            # http://localhost:8787
 ```
 
----
+## 测试
 
-## 模板初始状态
-
-- `app.tsx` 首页路由指向 `pages/HomePage`（占位欢迎页）
-- 开发时将 `HomePage` 替换为业务首页，或在 `pages/` 下创建新页面并调整 `index` 路由
-- `layout.tsx` 为空壳容器（仅 `<Outlet />`），需根据需求实现导航和布局
-
----
-
-## 禁止修改的文件
-
-| 文件 | 原因 |
-|------|------|
-| `src/index.tsx` | Provider 层级 + 样式引入，由模板管理 |
-| `src/components/ui/*` | shadcn/ui 内置组件，版本锁定 |
-
----
-
-## 文件放置规则
-
-| 内容类型 | 放置位置 |
-|---------|---------|
-| 新页面 | `src/pages/<PageName>/PageName.tsx` |
-| 页面专属组件 | `src/pages/<PageName>/components/` |
-| 自定义 Hooks | `src/hooks/` |
-| 工具函数 | `src/lib/` |
-| 静态数据文件 | `public/data/` |
-| 静态图片 | `public/images/` |
-
----
-
-## 导入路径
-
-```typescript
-// @/ 别名 → src/
-import { cn } from "@/lib/utils";
-import { useIsMobile } from "@/hooks/use-mobile";
-
-// public/ 下的静态资源通过 URL 引用（dev 与线上同源）
-// <img src="/images/hero.png" />  fetch("/data/config.json")
+```bash
+cd server && npm test     # 后端接口与支付签名测试
+cd frontend && npm test   # 前端计分与接口测试
 ```
 
----
+## 支付方式
 
-## 路由配置
+后端通过 `PAYMENT_PROVIDER` 切换，均为支付宝 AI 付（Vibe Pay）提供的产品：
 
-- 新增页面需在 `src/app.tsx` 的 `<Routes>` 内注册 `<Route>`
-- `BrowserRouter` 已在 `index.tsx` 中配置，`app.tsx` 中**禁止**再包裹 Router
+| 取值 | 产品 | 到账确认方式 |
+| --- | --- | --- |
+| `pagepay` | 基础收款能力：电脑网站支付 | 异步通知（验签）+ 主动查询 |
+| `nowpay` | 智能收款套件「即刻收」直连模式 | 用户返回后查询访问决策 |
+| `mock` | 模拟支付，仅测试站 | 手动确认，页面标注不扣款 |
 
----
+生产环境默认拒绝 `mock`；只有显式设置 `ALLOW_MOCK_PAYMENT=true` 才能部署为测试站，且页面会保留「测试环境」标识。
 
-## 主题变量
+## 分支
 
-主题色定义在 `src/index.css`，通过 `:root` CSS 变量 + `@theme inline` 注册到 Tailwind。
-
-| 用途 | Tailwind 类 | CSS 变量 |
-|------|------------|----------|
-| 页面背景 | `bg-background` | `--background` |
-| 主文本 | `text-foreground` | `--foreground` |
-| 卡片背景 | `bg-card` | `--card` |
-| 次要文本 | `text-muted-foreground` | `--muted-foreground` |
-| 主色 | `bg-primary` / `text-primary` | `--primary` |
-| 强调色 | `bg-accent` | `--accent` |
-| 边框 | `border-border` | `--border` |
-| 危险色 | `text-destructive` | `--destructive` |
-| 图表色 | `bg-chart-1` ~ `bg-chart-5` | `--chart-1` ~ `--chart-5` |
-
-HSL 格式使用**空格分隔**：`--primary: hsl(150 60% 40%);`
+- `main`：已验收的前端版本（标签 `frontend-accepted`）。
+- `backend-integration`：后端接入、独立部署与品牌化。

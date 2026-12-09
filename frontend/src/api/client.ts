@@ -1,13 +1,16 @@
 import { QUESTIONS } from '@/data/questions';
 import type { Role, RoleCode } from '@/data/roles';
 import type { ScoreMap } from '@/lib/scoring';
-import { basePath } from '@/lib/asset';
 import { findCard } from '@/lib/store';
+import { basePath } from '@/lib/asset';
 import { mockApi } from './mock';
 import type { BeastCard, CardResponse, CardStatus, CreateOrderResponse, GuardianApi, OrderResponse } from './contracts';
 
+/** 独立部署时默认同源；需要分离域名时用 VITE_API_BASE 指定完整地址。 */
+const apiBase = (import.meta.env.VITE_API_BASE as string | undefined)?.replace(/\/+$/, '') ?? `${basePath}api`;
+
 async function request<T>(path: string, init?: RequestInit): Promise<T> {
-  const response = await fetch(`${basePath}api${path}`, {
+  const response = await fetch(`${apiBase}${path}`, {
     ...init,
     headers: { 'Content-Type': 'application/json', ...init?.headers },
   });
@@ -64,6 +67,14 @@ const realApi: GuardianApi = {
   async confirmMockPayment() { throw new Error('真实接口模式不提供模拟支付'); },
   async cancelMockPayment() { throw new Error('真实接口模式不提供模拟取消'); },
 };
+
+export interface EnvironmentInfo { payment_mode: 'mock' | 'sandbox' | 'production'; email_mode: 'smtp' | 'log'; is_real_money: boolean }
+
+/** 当前运行环境：只有 is_real_money 为 true 才代表真实收款与真实发信。 */
+export async function fetchEnvironment(): Promise<EnvironmentInfo> {
+  if (import.meta.env.VITE_API_MODE !== 'real') return { payment_mode: 'mock', email_mode: 'log', is_real_money: false };
+  return request<EnvironmentInfo>('/config');
+}
 
 export const api: GuardianApi = import.meta.env.VITE_API_MODE === 'real' ? realApi : mockApi;
 export const isMockApi = api === mockApi;

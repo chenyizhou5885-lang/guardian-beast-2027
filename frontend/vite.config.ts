@@ -8,7 +8,8 @@ import tailwindcss from '@tailwindcss/vite';
 // 构建期环境变量（托管构建时由部署链路自动注入；本地开发不需要，缺省回退）：
 //   MIAODA_CLIENT_BASE_PATH     应用路由根目录，如 /app/app_xxx
 //   MIAODA_RESOURCE_CDN_PREFIX  JS/CSS 静态资源 CDN 前缀
-const basePath = process.env.MIAODA_CLIENT_BASE_PATH || '/';
+// 独立部署用 BASE_PATH（默认根路径）；豆包托管发布仍可用 MIAODA_CLIENT_BASE_PATH 覆盖
+const basePath = process.env.MIAODA_CLIENT_BASE_PATH || process.env.BASE_PATH || '/';
 const cdnPrefix = process.env.MIAODA_RESOURCE_CDN_PREFIX;
 
 // 产物分层：vite 原生产物（dist/client，中间产物，整理后删除）→ 妙搭托管产物结构：
@@ -36,10 +37,11 @@ function miaodaOutputPlugin(): Plugin {
           recursive: true,
         });
       }
-      // assets → CDN 桶
+      // assets → CDN 桶；STANDALONE_BUILD=true 时（独立部署）留在同源 output/，产物即完整站点
+      const standalone = process.env.STANDALONE_BUILD === 'true';
       const assets = path.join(client, 'assets');
       if (fs.existsSync(assets)) {
-        fs.cpSync(assets, path.join(outputResource, 'assets'), {
+        fs.cpSync(assets, path.join(standalone ? output : outputResource, 'assets'), {
           recursive: true,
         });
       }

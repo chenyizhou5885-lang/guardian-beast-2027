@@ -1,0 +1,26 @@
+{
+  "name": "guardian-beast-2027-server",
+  "version": "1.0.0",
+  "private": true,
+  "type": "module",
+  "engines": { "node": ">=22.18" },
+  "scripts": {
+    "dev": "tsx watch src/index.ts",
+    "build": "esbuild src/index.ts --bundle --platform=node --format=esm --packages=external --outfile=dist/index.js",
+    "start": "node dist/index.js",
+    "test": "node --import tsx --test --test-concurrency=1 \"src/**/*.test.ts\""
+  },
+  "dependencies": {
+    "alipay-sdk": "^4.14.0",
+    "express": "^5.1.0",
+    "nodemailer": "^7.0.0"
+  },
+  "devDependencies": {
+    "@types/express": "^5.0.0",
+    "@types/node": "^22.15.0",
+    "@types/nodemailer": "^6.4.17",
+    "esbuild": "^0.25.0",
+    "tsx": "^4.19.0",
+    "typescript": "^5.9.0"
+  }
+}
