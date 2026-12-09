@@ -42,7 +42,7 @@ if [ "$MODE" = "sandbox" ] && [ ! -f "$REPO_DIR/server/.alipay-sandbox.json" ]; 
 fi
 
 if [ "$MODE" = "real" ]; then
-  for name in ALIPAY_APP_ID ALIPAY_PRIVATE_KEY ALIPAY_PUBLIC_KEY NOWPAY_PRODUCT_ID SMTP_URL; do
+  for name in ALIPAY_APP_ID ALIPAY_PRIVATE_KEY ALIPAY_PUBLIC_KEY SMTP_URL; do
     if ! grep -qE "^$name=.+" "$REPO_DIR/.env" 2>/dev/null; then
       echo "真实收款模式需要先在项目根目录的 .env 里填写 $name" >&2
       exit 1
@@ -90,7 +90,7 @@ EOF
 else
   # 真实模式：沿用本地 .env 的密钥，只把地址与数据目录改成服务器的
   rsync -az -e "ssh ${SSH_OPTS[*]}" "$REPO_DIR/.env" "$REMOTE:$APP_DIR/.env"
-  $SSH "$REMOTE" "chmod 600 $APP_DIR/.env && sed -i -E 's#^PUBLIC_URL=.*#PUBLIC_URL=$PUBLIC_URL#; s#^DATA_DIR=.*#DATA_DIR=$APP_DIR/data#' $APP_DIR/.env"
+  $SSH "$REMOTE" "chmod 600 $APP_DIR/.env && sed -i -E 's#^PUBLIC_URL=.*#PUBLIC_URL=$PUBLIC_URL#; s#^DATA_DIR=.*#DATA_DIR=$APP_DIR/data#; s#^NODE_ENV=.*#NODE_ENV=production#; /^NODE_ENV=/!a NODE_ENV=production' $APP_DIR/.env"
 fi
 
 log "4/4 在服务器上安装环境、构建并启动"
