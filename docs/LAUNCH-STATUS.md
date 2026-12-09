@@ -8,11 +8,12 @@
 | 支付宝沙箱全链路 | 已通过（2 笔） | 订单 `GBMXFUPKI…`、`GBMXFV9UWLN…` 均 `paid`，发卡 `GB2027-WEALTH-00002`、`GB2027-WISDOM-00001` |
 | 支付宝扫码授权 | 已通过 | scope `app:all,fast_instant_trade_pay:write` + MCC `A0007_B0125` 校验通过 |
 | 电脑网站支付签约 | **已签约并生效** | 2026-12-09 17:10 由官方接口复核：`SIGN_STATUS=SIGNED_EFFECTIVE`、`FLOW:PC_WEB_SIGNED` |
-| 正式应用 | **已创建设钥并已提审，等待审核** | appId `2021007130630648`；17:12 应用公钥确认通过（双公钥 guard 通过），`APPLICATION_AUDIT_RESULT=SUBMITTED`、`FLOW:AUDIT_SUBMITTED` |
+| 正式应用 | **已上线** | appId `2021007130630648`（WEBAPP，名称 OpenApp_812786_TUNI）；17:12 应用公钥确认通过（双公钥 guard 通过），`APPLICATION_AUDIT_RESULT=SUBMITTED`，随后开放平台应用列表显示状态「已上线」 |
 | 支付宝公钥（生产用） | 已导出 | `~/.config/2021007130630648-alipayPublicKey.keytext`（仅路径，不落库、不复述内容） |
 | 应用私钥 | 待你本人配置 | 由你在安全入口填写，不经过对话 |
 | 独立域名 / HTTPS | **已上线** | `https://guardian2027.online`（阿里云 NS `dns7/dns8.hichina.com`，A → `47.76.108.105`）；Let's Encrypt 证书 `CN=guardian2027.online`，有效期 2026-12-09→2027-03-09，certbot 自动续期；nginx 反代 8080，`http://47.76.108.105` 保留为 IP 兜底入口 |
-| 正式收款（生产模式） | **已切换** | `/api/health` → `payment_mode=production`、`is_real_money=true`；支付表单指向 `openapi.alipay.com`，`app_id=2021007130630648`，`notify_url=https://guardian2027.online/api/notify` |
+| 正式收款（生产模式） | **已切换且已真实收到 1 笔** | `/api/health` → `payment_mode=production`、`is_real_money=true`；支付表单指向 `openapi.alipay.com`，`app_id=2021007130630648`，`notify_url=https://guardian2027.online/api/notify`；真实订单 `GBMXFZOE8CRI3CUVHFH2MTHP` 已 `paid` |
+| 退款 | 暂被支付宝拒绝，自动重试中 | 报 `ACQ.SELLER_BALANCE_NOT_ENOUGH`（卖家可用余额不足，货款尚未结算到可用余额）；服务器已加 `scripts/retry-refund.sh`，每 30 分钟重试一次，成功后自动移除定时任务 |
 | 邮件发送链路（代码层） | 已实测通过 | 本地起真实 SMTP 收信服务，跑通「下单→付款→发卡→填邮箱→真实 SMTP 投递→收到邮件→链接 200」；断线时返回 502 且标记 failed，60 秒后自动重试补发成功 |
 | 邮件真实送达（对真人） | 未打通 | 线上仍 `email_mode=log`；需阿里云邮件推送开通 + `SMTP_URL`。页面已改为如实提示「不会真的收到邮件」并给出可复制的专属链接（17:20 已部署），不再显示「已寄出」 |
 | 前端性能 | 已优化 | 主包 gzip 后 458KB → 149KB |
@@ -35,6 +36,23 @@ SMTP_URL="smtp://127.0.0.1:2525" PORT=18081 …   # 服务端按真实 SMTP 配�
 4. 重复提交：已投递的卡片再次调用返回 `accepted`（幂等），不会重复轰炸邮箱。
 
 结论：代码侧邮件交付（模板、专属链接、失败提示、重试）已闭环；剩下的是拿到阿里云邮件推送的账号凭据并把 `SMTP_URL` 填进服务器 `.env`。
+
+## 二之二、正式支付实测记录（2026-12-09 18:32 前后，真实资金）
+
+| 项目 | 值 |
+|---|---|
+| 商户订单号 | `GBMXFZOE8CRI3CUVHFH2MTHP` |
+| 支付宝交易号 | `2026120922001437591450193632` |
+| 金额 | ¥6.88 |
+| 下单 → 支付 | 18:32:24 创建 → 18:33:56 收到异步通知并通过验签（`payment_events`：`source=notify outcome=paid`） |
+| 发卡 | `GB2027-WISDOM-00002`，收藏页 `/c/y8yqf8mjrekcdjeau3p49se9jqvvdnmu` 返回 200 |
+| 结论 | **正式支付宝收款链路真实跑通一笔**：签名下单、真实收银台付款、异步通知回调、验签、订单转 paid、发卡、收藏页可访问，全部成功 |
+
+退款发起过程与结果：
+
+1. 首次调用只带后台口令、没带金额 → `400 退款金额格式不合法`（接口要求 body 带 `amount`）。
+2. 带上 `{"amount":"6.88"}` 重试 → 应用侧报 `500`，服务端日志显示支付宝返回 `ACQ.SELLER_BALANCE_NOT_ENOUGH`：卖家**可用余额不足**，这笔货款还在结算中（不可用余额），所以从余额扣款退款失败。
+3. 处理办法：服务器新增 `scripts/retry-refund.sh` + crontab `*/30 * * * *`，每 30 分钟自动重试一次，响应出现 `status:refunded` 就自动移除定时任务；日志写 `/var/log/gb-refund.log`。等结算到账后通常一次即可退成功。
 
 ## 三、三类合规要求必须分开看
 
