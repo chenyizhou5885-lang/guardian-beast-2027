@@ -1,4 +1,5 @@
 import { createAlipayClient, responseBody, type PaymentProvider, type PaymentSnapshot } from './types';
+import { ApiError } from '../store';
 import type { Config } from '../config';
 
 /**
@@ -36,6 +37,16 @@ export function createNowPayProvider(config: Config): PaymentProvider {
       if (decision === 'ALLOW') return { status: 'paid', tradeNo: outTradeNo };
       // PURCHASE_REQUIRED / DENY 都不改变本地订单，DENY 期间保持待支付，由订单有效期兜底关闭。
       return { status: 'pending' };
+    },
+    // 即刻收直连模式的商品为一口价买断，退款与关单走支付宝商家后台人工处理，代码中不伪造成功。
+    async refund() {
+      throw new ApiError(501, '即刻收直连模式的订单请在支付宝商家后台发起退款');
+    },
+    async refundQuery() {
+      throw new ApiError(501, '即刻收直连模式的退款请到支付宝商家后台查询');
+    },
+    async close() {
+      throw new ApiError(501, '即刻收直连模式的订单由支付宝托管页管理，不支持服务端关单');
     },
   };
 }

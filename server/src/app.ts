@@ -1,5 +1,6 @@
 import express from 'express';
 import fs from 'node:fs';
+import { timingSafeEqual } from 'node:crypto';
 import path from 'node:path';
 import { AlipaySdk } from 'alipay-sdk';
 import { ApiError, GuardianStore } from './store';
@@ -37,6 +38,12 @@ function rateLimit(windowMs: number, max: number) {
 
 const asyncRoute = (handler: (req: express.Request, res: express.Response) => Promise<unknown>) =>
   (req: express.Request, res: express.Response, next: express.NextFunction) => { handler(req, res).catch(next); };
+
+/** 定长比较后台口令，避免按字符提前返回带来的时序侧信道。 */
+function timingSafeEqualStr(a: string, b: string): boolean {
+  if (a.length !== b.length) return false;
+  return timingSafeEqual(Buffer.from(a), Buffer.from(b));
+}
 
 export function createProvider(config: Config): PaymentProvider {
   if (config.payment === 'pagepay') return createPagePayProvider(config);
@@ -99,6 +106,26 @@ export function createApp(config: Config, db = openDb(config.dbPath), provider =
       notifyUrl: `${config.publicUrl}/api/notify`,
     }));
   });
+
+  // 退款与关单属于资金动作，必须有运维口令；未配置口令时一律拒绝（不允许匿名调用）。
+  const requireAdmin = (req: express.Request): void => {
+    const expected = config.adminToken;
+    if (!expected) throw new ApiError(503, '未配置后台口令，退款与关单已停用');
+    const given = String(req.get('x-admin-token') ?? '');
+    if (!timingSafeEqualStr(given, expected)) throw new ApiError(401, '无权执行该操作');
+  };
+  app.post('/api/order/:out_trade_no/refund', json, asyncRoute(async (req, res) => {
+    requireAdmin(req);
+    const orderNo = req.params.out_trade_no;
+    if (!isOrderNo(orderNo)) throw new ApiError(400, '订单号不合法');
+    res.json(await store.refund(orderNo, req.body?.amount ?? null, req.body?.out_request_no ?? null));
+  }));
+  app.post('/api/order/:out_trade_no/close', asyncRoute(async (req, res) => {
+    requireAdmin(req);
+    const orderNo = req.params.out_trade_no;
+    if (!isOrderNo(orderNo)) throw new ApiError(400, '订单号不合法');
+    res.json(await store.closeOrder(orderNo));
+  }));
 
   // 模拟支付仅在 mock 提供方下存在，页面明确标注不会扣款
   if (provider.name === 'mock') {

@@ -5,6 +5,7 @@ import path4 from "node:path";
 // src/app.ts
 import express from "express";
 import fs2 from "node:fs";
+import { timingSafeEqual } from "node:crypto";
 import path3 from "node:path";
 
 // ../frontend/src/data/roles.ts
@@ -308,6 +309,15 @@ var ApiError = class extends Error {
     this.status = status;
   }
 };
+function centsOf(amount) {
+  return Math.round(Number(amount) * 100);
+}
+function normalizeAmount(input) {
+  const text = typeof input === "number" ? input.toFixed(2) : typeof input === "string" ? input.trim() : "";
+  if (!/^\d+(\.\d{1,2})?$/.test(text)) throw new ApiError(400, "\u9000\u6B3E\u91D1\u989D\u683C\u5F0F\u4E0D\u5408\u6CD5");
+  if (centsOf(text) <= 0) throw new ApiError(400, "\u9000\u6B3E\u91D1\u989D\u5FC5\u987B\u5927\u4E8E 0");
+  return Number(text).toFixed(2);
+}
 var GuardianStore = class {
   constructor(db, config, provider) {
     this.db = db;
@@ -459,6 +469,62 @@ var GuardianStore = class {
     this.markPaid(verdict.outTradeNo, "notify");
     return "success";
   }
+  /**
+   * 退款：同一 out_request_no 幂等重试；累计退款不得超过实付金额；结果最终以支付宝退款查询为准。
+   * 只有 refetch 到 REFUND_SUCCESS 才把订单标记为已退款，受理成功不等于资金已退。
+   */
+  async refund(orderNo, amountInput, outRequestNo) {
+    const order = this.orderRow(orderNo);
+    if (!order) throw new ApiError(404, "\u8BA2\u5355\u4E0D\u5B58\u5728");
+    if (order.status !== "paid" && order.status !== "refunded") throw new ApiError(409, "\u53EA\u6709\u5DF2\u652F\u4ED8\u7684\u8BA2\u5355\u53EF\u4EE5\u9000\u6B3E");
+    const amount = normalizeAmount(amountInput);
+    const reqNo = typeof outRequestNo === "string" && /^[A-Za-z0-9_]{1,64}$/.test(outRequestNo) ? outRequestNo : `r_${orderNo}`;
+    const existing = this.db.prepare("SELECT amount, status FROM refunds WHERE out_request_no = ?").get(reqNo);
+    if (existing) {
+      const snapshot2 = await this.provider.refundQuery({ outTradeNo: orderNo, outRequestNo: reqNo });
+      if (snapshot2.status === "refunded") this.markRefunded(orderNo, reqNo, existing.amount);
+      this.log(orderNo, "refund_retry", snapshot2.status, reqNo);
+      return { out_request_no: reqNo, status: snapshot2.status === "refunded" ? "refunded" : existing.status, amount: existing.amount };
+    }
+    const refunded = this.db.prepare("SELECT COALESCE(SUM(CAST(amount AS REAL)), 0) AS total FROM refunds WHERE order_no = ? AND status = 'refunded'").get(orderNo);
+    if (centsOf(refunded.total.toFixed(2)) + centsOf(amount) > centsOf(order.amount)) {
+      throw new ApiError(409, "\u7D2F\u8BA1\u9000\u6B3E\u91D1\u989D\u8D85\u8FC7\u8BA2\u5355\u5B9E\u4ED8\u91D1\u989D");
+    }
+    const snapshot = await this.provider.refund({ outTradeNo: orderNo, outRequestNo: reqNo, amount, reason: "\u7528\u6237\u7533\u8BF7\u9000\u6B3E" });
+    let status = snapshot.status;
+    if (status !== "refunded") {
+      const confirmed = await this.provider.refundQuery({ outTradeNo: orderNo, outRequestNo: reqNo }).catch(() => ({ status }));
+      status = confirmed.status;
+    }
+    this.db.prepare("INSERT INTO refunds (out_request_no, order_no, amount, status, created_at) VALUES (?, ?, ?, ?, ?)").run(reqNo, orderNo, amount, status, (/* @__PURE__ */ new Date()).toISOString());
+    if (status === "refunded") this.markRefunded(orderNo, reqNo, amount);
+    this.log(orderNo, "refund", status, reqNo);
+    return { out_request_no: reqNo, status, amount };
+  }
+  markRefunded(orderNo, reqNo, amount) {
+    this.db.exec("BEGIN");
+    try {
+      this.db.prepare("UPDATE refunds SET status = 'refunded' WHERE out_request_no = ?").run(reqNo);
+      this.db.prepare("UPDATE orders SET status = 'refunded' WHERE out_trade_no = ?").run(orderNo);
+      this.db.exec("COMMIT");
+    } catch (error) {
+      this.db.exec("ROLLBACK");
+      throw error;
+    }
+    this.log(orderNo, "refund", "refunded", amount);
+  }
+  /** 关闭未支付订单：先向支付宝确认是否其实已付款，再关单，避免把已付款订单关掉。 */
+  async closeOrder(orderNo) {
+    const order = this.orderRow(orderNo);
+    if (!order) throw new ApiError(404, "\u8BA2\u5355\u4E0D\u5B58\u5728");
+    if (order.status !== "pending") return { out_trade_no: orderNo, status: order.status };
+    await this.reconcile(order, "close");
+    if (this.orderRow(orderNo).status === "pending") {
+      await this.provider.close({ outTradeNo: orderNo });
+      this.close(orderNo);
+    }
+    return { out_trade_no: orderNo, status: this.orderRow(orderNo).status };
+  }
   setEmailState(token, email, status, attempts, error = null) {
     this.db.prepare("UPDATE cards SET email = ?, email_status = ?, email_attempts = COALESCE(?, email_attempts), email_error = ? WHERE token = ?").run(email, status, attempts ?? null, error, token);
   }
@@ -552,7 +618,7 @@ var Mailer = class {
 };
 
 // src/config.ts
-import { existsSync } from "node:fs";
+import { existsSync, readFileSync } from "node:fs";
 import path from "node:path";
 function required(name) {
   const value = process.env[name]?.trim();
@@ -561,6 +627,24 @@ function required(name) {
 }
 function cleanUrl(value) {
   return value.replace(/\/+$/, "");
+}
+function findSandboxFile(env) {
+  const explicit = env.ALIPAY_SANDBOX_FILE?.trim();
+  if (explicit) return existsSync(explicit) ? explicit : null;
+  const roots = [path.resolve(import.meta.dirname, ".."), path.resolve(import.meta.dirname, "../..")];
+  for (const root of roots) {
+    const candidate = path.join(root, ".alipay-sandbox.json");
+    if (existsSync(candidate)) return candidate;
+  }
+  return null;
+}
+function loadSandboxCredentials(file) {
+  const raw = JSON.parse(readFileSync(file, "utf8"));
+  const app = raw.appIds?.[0];
+  if (!app?.appId || !app.appPrivatePkcsKey || !app.alipayPublicKey) {
+    throw new Error(`\u6C99\u7BB1\u914D\u7F6E\u7F3A\u5C11\u5FC5\u9700\u5B57\u6BB5\uFF1A${file}`);
+  }
+  return { appId: app.appId, privateKey: app.appPrivatePkcsKey, alipayPublicKey: app.alipayPublicKey, sellerId: app.pid ?? "" };
 }
 function defaultFrontendDist() {
   const roots = [process.cwd(), path.resolve(import.meta.dirname, "../..")];
@@ -585,12 +669,16 @@ function loadConfig(env = process.env) {
   if (payment === "mock" && environment !== "development" && env.ALLOW_MOCK_PAYMENT !== "true") {
     throw new Error("\u975E\u672C\u5730\u73AF\u5883\u4F7F\u7528\u6A21\u62DF\u652F\u4ED8\u9700\u663E\u5F0F\u8BBE\u7F6E ALLOW_MOCK_PAYMENT=true");
   }
-  const alipay = {
-    appId: payment === "mock" ? "" : required("ALIPAY_APP_ID"),
-    privateKey: payment === "mock" ? "" : required("ALIPAY_PRIVATE_KEY"),
-    alipayPublicKey: payment === "mock" ? "" : required("ALIPAY_PUBLIC_KEY"),
-    gateway: env.ALIPAY_GATEWAY?.trim() || (sandbox ? "https://openapi-sandbox.dl.alipaydev.com/gateway.do" : "https://openapi.alipay.com/gateway.do"),
-    sellerId: env.ALIPAY_SELLER_ID?.trim() ?? ""
+  const sandboxFile = sandbox ? findSandboxFile(env) : null;
+  if (sandbox && !sandboxFile) throw new Error("\u5DF2\u5F00\u542F\u6C99\u7BB1\u6A21\u5F0F\uFF0C\u4F46\u627E\u4E0D\u5230 .alipay-sandbox.json\uFF08\u53EF\u7528 ALIPAY_SANDBOX_FILE \u6307\u5B9A\uFF09");
+  const alipay = payment === "mock" ? { appId: "", privateKey: "", alipayPublicKey: "", gateway: "", sellerId: "", keyType: "PKCS8" } : sandbox && sandboxFile ? { ...loadSandboxCredentials(sandboxFile), gateway: "https://openapi-sandbox.dl.alipaydev.com/gateway.do", keyType: "PKCS1" } : {
+    appId: required("ALIPAY_APP_ID"),
+    privateKey: required("ALIPAY_PRIVATE_KEY"),
+    alipayPublicKey: required("ALIPAY_PUBLIC_KEY"),
+    gateway: env.ALIPAY_GATEWAY?.trim() || "https://openapi.alipay.com/gateway.do",
+    sellerId: env.ALIPAY_SELLER_ID?.trim() ?? "",
+    // 非 Java 语言使用 PKCS#1 私钥；如密钥工具导出的确实是 PKCS#8，用 ALIPAY_KEY_TYPE=PKCS8 覆盖。
+    keyType: env.ALIPAY_KEY_TYPE?.trim() === "PKCS8" ? "PKCS8" : "PKCS1"
   };
   const smtpUrl = env.SMTP_URL?.trim() ?? "";
   const emailMode = smtpUrl ? "smtp" : "log";
@@ -611,6 +699,7 @@ function loadConfig(env = process.env) {
     emailMode,
     alipay,
     nowpay: { productId: payment === "nowpay" ? required("NOWPAY_PRODUCT_ID") : env.NOWPAY_PRODUCT_ID ?? "", skuId: env.NOWPAY_SKU_ID?.trim() ?? "" },
+    adminToken: env.ADMIN_TOKEN?.trim() ?? "",
     smtpUrl,
     emailFrom: env.EMAIL_FROM?.trim() || "\u5B88\u62A4\u795E\u517D 2027 <no-reply@localhost>",
     frontendDist: env.FRONTEND_DIST ?? defaultFrontendDist()
@@ -650,6 +739,10 @@ CREATE TABLE IF NOT EXISTS payment_events (
   id INTEGER PRIMARY KEY AUTOINCREMENT, order_no TEXT NOT NULL, source TEXT NOT NULL,
   outcome TEXT NOT NULL, detail TEXT, created_at TEXT NOT NULL
 );
+CREATE TABLE IF NOT EXISTS refunds (
+  out_request_no TEXT PRIMARY KEY, order_no TEXT NOT NULL, amount TEXT NOT NULL,
+  status TEXT NOT NULL, created_at TEXT NOT NULL
+);
 `;
 function openDb(dbPath) {
   fs.mkdirSync(path2.dirname(dbPath), { recursive: true });
@@ -675,6 +768,19 @@ function createMockProvider(publicUrl) {
     },
     cancel(outTradeNo) {
       paid.delete(outTradeNo);
+    },
+    // 测试模式下的退款/关闭只做本地状态演示，绝不代表真实资金动作。
+    async refund({ outTradeNo, outRequestNo, amount }) {
+      if (!paid.has(outTradeNo)) return { status: "failed", refundNo: outRequestNo, amount };
+      paid.delete(outTradeNo);
+      return { status: "refunded", refundNo: outRequestNo, amount };
+    },
+    async refundQuery({ outRequestNo }) {
+      return { status: "refunded", refundNo: outRequestNo };
+    },
+    async close({ outTradeNo }) {
+      paid.delete(outTradeNo);
+      return { closed: true };
     }
   };
 }
@@ -688,19 +794,23 @@ function createAlipayClient(config) {
     alipayPublicKey: config.alipay.alipayPublicKey,
     gateway: config.alipay.gateway,
     signType: "RSA2",
-    keyType: "PKCS8"
+    keyType: config.alipay.keyType
   });
 }
 function responseBody(result) {
   const key = Object.keys(result).find((name) => name.endsWith("_response"));
-  const body = key ? result[key] : void 0;
+  const body = key ? result[key] : result;
   if (!body || typeof body !== "object") throw new Error("\u652F\u4ED8\u5B9D\u54CD\u5E94\u683C\u5F0F\u5F02\u5E38");
   const data = body;
-  if (String(data.code) !== "10000") throw new Error(`\u652F\u4ED8\u5B9D\u63A5\u53E3\u8FD4\u56DE\u5931\u8D25\uFF1A${String(data.sub_code ?? data.code ?? "")}`);
+  if (String(data.code) !== "10000") throw new Error(`\u652F\u4ED8\u5B9D\u63A5\u53E3\u8FD4\u56DE\u5931\u8D25\uFF1A${String(data.sub_code ?? data.subCode ?? data.code ?? "")}`);
   return data;
 }
 
 // src/payment/pagepay.ts
+function pick(data, name) {
+  const camel = name.replace(/_([a-z])/g, (_m, c) => c.toUpperCase());
+  return data[name] !== void 0 ? data[name] : data[camel];
+}
 function createPagePayProvider(config) {
   const sdk = createAlipayClient(config);
   return {
@@ -711,11 +821,42 @@ function createPagePayProvider(config) {
     async query({ outTradeNo }) {
       const result = await sdk.exec("alipay.trade.query", { bizContent: { out_trade_no: outTradeNo } });
       const data = responseBody(result);
-      const tradeStatus = String(data.trade_status ?? "");
-      const tradeNo = data.trade_no ? String(data.trade_no) : void 0;
+      const tradeStatus = String(pick(data, "trade_status") ?? "");
+      const rawTradeNo = pick(data, "trade_no");
+      const tradeNo = rawTradeNo === void 0 ? void 0 : String(rawTradeNo);
       if (tradeStatus === "TRADE_SUCCESS" || tradeStatus === "TRADE_FINISHED") return { status: "paid", tradeNo };
       if (tradeStatus === "TRADE_CLOSED") return { status: "closed" };
       return { status: "pending", tradeNo };
+    },
+    async refund({ outTradeNo, outRequestNo, amount, reason }) {
+      const result = await sdk.exec("alipay.trade.refund", {
+        bizContent: {
+          out_trade_no: outTradeNo,
+          refund_amount: amount,
+          out_request_no: outRequestNo,
+          ...reason ? { refund_reason: reason } : {}
+        }
+      });
+      const data = responseBody(result);
+      if (String(pick(data, "fund_change") ?? "") === "Y") return { status: "refunded", refundNo: String(pick(data, "trade_no") ?? "") || void 0, amount };
+      return { status: "pending", refundNo: outRequestNo, amount };
+    },
+    async refundQuery({ outTradeNo, outRequestNo }) {
+      const result = await sdk.exec("alipay.trade.fastpay.refund.query", {
+        bizContent: { out_trade_no: outTradeNo, out_request_no: outRequestNo }
+      });
+      const data = responseBody(result);
+      const refundStatus = String(pick(data, "refund_status") ?? "");
+      const rawAmount = pick(data, "refund_amount");
+      const amount = rawAmount === void 0 ? void 0 : String(rawAmount);
+      if (refundStatus === "REFUND_SUCCESS") return { status: "refunded", refundNo: outRequestNo, amount };
+      if (refundStatus) return { status: "pending", refundNo: outRequestNo, amount };
+      return { status: "failed", refundNo: outRequestNo, amount };
+    },
+    async close({ outTradeNo }) {
+      const result = await sdk.exec("alipay.trade.close", { bizContent: { out_trade_no: outTradeNo } });
+      responseBody(result);
+      return { closed: true };
     }
   };
 }
@@ -776,6 +917,16 @@ function createNowPayProvider(config) {
       const decision = String(data.decision ?? "");
       if (decision === "ALLOW") return { status: "paid", tradeNo: outTradeNo };
       return { status: "pending" };
+    },
+    // 即刻收直连模式的商品为一口价买断，退款与关单走支付宝商家后台人工处理，代码中不伪造成功。
+    async refund() {
+      throw new ApiError(501, "\u5373\u523B\u6536\u76F4\u8FDE\u6A21\u5F0F\u7684\u8BA2\u5355\u8BF7\u5728\u652F\u4ED8\u5B9D\u5546\u5BB6\u540E\u53F0\u53D1\u8D77\u9000\u6B3E");
+    },
+    async refundQuery() {
+      throw new ApiError(501, "\u5373\u523B\u6536\u76F4\u8FDE\u6A21\u5F0F\u7684\u9000\u6B3E\u8BF7\u5230\u652F\u4ED8\u5B9D\u5546\u5BB6\u540E\u53F0\u67E5\u8BE2");
+    },
+    async close() {
+      throw new ApiError(501, "\u5373\u523B\u6536\u76F4\u8FDE\u6A21\u5F0F\u7684\u8BA2\u5355\u7531\u652F\u4ED8\u5B9D\u6258\u7BA1\u9875\u7BA1\u7406\uFF0C\u4E0D\u652F\u6301\u670D\u52A1\u7AEF\u5173\u5355");
     }
   };
 }
@@ -809,6 +960,10 @@ function rateLimit(windowMs, max) {
 var asyncRoute = (handler) => (req, res, next) => {
   handler(req, res).catch(next);
 };
+function timingSafeEqualStr(a, b) {
+  if (a.length !== b.length) return false;
+  return timingSafeEqual(Buffer.from(a), Buffer.from(b));
+}
 function createProvider(config) {
   if (config.payment === "pagepay") return createPagePayProvider(config);
   if (config.payment === "nowpay") return createNowPayProvider(config);
@@ -876,6 +1031,24 @@ function createApp(config, db = openDb(config.dbPath), provider = createProvider
       notifyUrl: `${config.publicUrl}/api/notify`
     }));
   });
+  const requireAdmin = (req) => {
+    const expected = config.adminToken;
+    if (!expected) throw new ApiError(503, "\u672A\u914D\u7F6E\u540E\u53F0\u53E3\u4EE4\uFF0C\u9000\u6B3E\u4E0E\u5173\u5355\u5DF2\u505C\u7528");
+    const given = String(req.get("x-admin-token") ?? "");
+    if (!timingSafeEqualStr(given, expected)) throw new ApiError(401, "\u65E0\u6743\u6267\u884C\u8BE5\u64CD\u4F5C");
+  };
+  app.post("/api/order/:out_trade_no/refund", json, asyncRoute(async (req, res) => {
+    requireAdmin(req);
+    const orderNo = req.params.out_trade_no;
+    if (!isOrderNo(orderNo)) throw new ApiError(400, "\u8BA2\u5355\u53F7\u4E0D\u5408\u6CD5");
+    res.json(await store.refund(orderNo, req.body?.amount ?? null, req.body?.out_request_no ?? null));
+  }));
+  app.post("/api/order/:out_trade_no/close", asyncRoute(async (req, res) => {
+    requireAdmin(req);
+    const orderNo = req.params.out_trade_no;
+    if (!isOrderNo(orderNo)) throw new ApiError(400, "\u8BA2\u5355\u53F7\u4E0D\u5408\u6CD5");
+    res.json(await store.closeOrder(orderNo));
+  }));
   if (provider.name === "mock") {
     const mock = provider;
     app.get("/mock-pay/:out_trade_no", (req, res) => {

@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
 # 一条命令完成部署：在 Mac 的项目文件夹里运行
 #   bash scripts/deploy.sh root@服务器公网IP test     测试模式上线（不会扣款，页面上有「测试环境」标识）
+#   bash scripts/deploy.sh root@服务器公网IP sandbox  支付宝沙箱收款（真实接口、假钱，用来验证付款链路）
 #   bash scripts/deploy.sh root@服务器公网IP real     真实收款上线（使用项目根目录 .env 里填好的密钥）
 # 可选：在命令末尾追加域名，例如  bash scripts/deploy.sh root@1.2.3.4 test guanian.example.top
 set -euo pipefail
@@ -24,8 +25,8 @@ REMOTE="root@${TARGET#*@}"
 
 log() { printf '\n\033[1;34m==> %s\033[0m\n' "$*"; }
 
-if [ "$MODE" != "test" ] && [ "$MODE" != "real" ]; then
-  echo "第二个参数只能是 test 或 real" >&2
+if [ "$MODE" != "test" ] && [ "$MODE" != "sandbox" ] && [ "$MODE" != "real" ]; then
+  echo "第二个参数只能是 test、sandbox 或 real" >&2
   exit 1
 fi
 
@@ -33,6 +34,11 @@ if [ -n "$DOMAIN" ]; then
   PUBLIC_URL="https://$DOMAIN"
 else
   PUBLIC_URL="http://${TARGET#*@}"
+fi
+
+if [ "$MODE" = "sandbox" ] && [ ! -f "$REPO_DIR/server/.alipay-sandbox.json" ]; then
+  echo "沙箱模式需要 server/.alipay-sandbox.json（用支付宝 AI 付 Skill 的 sandbox ensure 生成）" >&2
+  exit 1
 fi
 
 if [ "$MODE" = "real" ]; then
@@ -68,6 +74,17 @@ DATA_DIR=$APP_DIR/data
 PAYMENT_PROVIDER=mock
 ALLOW_MOCK_PAYMENT=true
 ALIPAY_SANDBOX=false
+EMAIL_FROM=守护神兽 2027 <no-reply@localhost>
+EOF
+elif [ "$MODE" = "sandbox" ]; then
+  $SSH "$REMOTE" "cat > $APP_DIR/.env && chmod 600 $APP_DIR/.env && chmod 600 $APP_DIR/server/.alipay-sandbox.json" <<EOF
+NODE_ENV=test
+PORT=80
+PUBLIC_URL=$PUBLIC_URL
+DATA_DIR=$APP_DIR/data
+PAYMENT_PROVIDER=pagepay
+ALIPAY_SANDBOX=true
+ALIPAY_SANDBOX_FILE=$APP_DIR/server/.alipay-sandbox.json
 EMAIL_FROM=守护神兽 2027 <no-reply@localhost>
 EOF
 else

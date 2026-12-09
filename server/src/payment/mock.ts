@@ -18,5 +18,18 @@ export function createMockProvider(publicUrl: string): MockProvider {
     },
     confirm(outTradeNo: string) { paid.add(outTradeNo); },
     cancel(outTradeNo: string) { paid.delete(outTradeNo); },
+    // 测试模式下的退款/关闭只做本地状态演示，绝不代表真实资金动作。
+    async refund({ outTradeNo, outRequestNo, amount }) {
+      if (!paid.has(outTradeNo)) return { status: 'failed' as const, refundNo: outRequestNo, amount };
+      paid.delete(outTradeNo);
+      return { status: 'refunded' as const, refundNo: outRequestNo, amount };
+    },
+    async refundQuery({ outRequestNo }: { outTradeNo: string; outRequestNo: string }) {
+      return { status: 'refunded' as const, refundNo: outRequestNo };
+    },
+    async close({ outTradeNo }) {
+      paid.delete(outTradeNo);
+      return { closed: true };
+    },
   };
 }

@@ -31,6 +31,10 @@ CREATE TABLE IF NOT EXISTS payment_events (
   id INTEGER PRIMARY KEY AUTOINCREMENT, order_no TEXT NOT NULL, source TEXT NOT NULL,
   outcome TEXT NOT NULL, detail TEXT, created_at TEXT NOT NULL
 );
+CREATE TABLE IF NOT EXISTS refunds (
+  out_request_no TEXT PRIMARY KEY, order_no TEXT NOT NULL, amount TEXT NOT NULL,
+  status TEXT NOT NULL, created_at TEXT NOT NULL
+);
 `;
 
 export function openDb(dbPath: string) {

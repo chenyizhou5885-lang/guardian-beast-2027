@@ -12,6 +12,19 @@ export class ApiError extends Error {
 
 export type OrderStatus = OrderRow['status'];
 
+/** 金额统一按「分」比较，避免浮点误差导致超额退款。 */
+function centsOf(amount: string): number {
+  return Math.round(Number(amount) * 100);
+}
+
+/** 退款金额必须是最多两位小数的正数，超出范围直接拒绝。 */
+function normalizeAmount(input: unknown): string {
+  const text = typeof input === 'number' ? input.toFixed(2) : typeof input === 'string' ? input.trim() : '';
+  if (!/^\d+(\.\d{1,2})?$/.test(text)) throw new ApiError(400, '退款金额格式不合法');
+  if (centsOf(text) <= 0) throw new ApiError(400, '退款金额必须大于 0');
+  return Number(text).toFixed(2);
+}
+
 export class GuardianStore {
   constructor(private db: Db, private config: Config, private provider: PaymentProvider) {}
 
@@ -181,8 +194,71 @@ export class GuardianStore {
     return 'success';
   }
 
-  setEmailState(token: string, email: string, status: CardRow['email_status'], attempts?: number, error: string | null = null): void {
-    this.db.prepare('UPDATE cards SET email = ?, email_status = ?, email_attempts = COALESCE(?, email_attempts), email_error = ? WHERE token = ?')
+  /**
+   * 退款：同一 out_request_no 幂等重试；累计退款不得超过实付金额；结果最终以支付宝退款查询为准。
+   * 只有 refetch 到 REFUND_SUCCESS 才把订单标记为已退款，受理成功不等于资金已退。
+   */
+  async refund(orderNo: string, amountInput: unknown, outRequestNo: unknown): Promise<{ out_request_no: string; status: string; amount: string }> {
+    const order = this.orderRow(orderNo);
+    if (!order) throw new ApiError(404, '订单不存在');
+    if (order.status !== 'paid' && order.status !== 'refunded') throw new ApiError(409, '只有已支付的订单可以退款');
+    const amount = normalizeAmount(amountInput);
+    const reqNo = typeof outRequestNo === 'string' && /^[A-Za-z0-9_]{1,64}$/.test(outRequestNo) ? outRequestNo : `r_${orderNo}`;
+
+    const existing = this.db.prepare('SELECT amount, status FROM refunds WHERE out_request_no = ?').get(reqNo) as { amount: string; status: string } | undefined;
+    if (existing) {
+      const snapshot = await this.provider.refundQuery({ outTradeNo: orderNo, outRequestNo: reqNo });
+      if (snapshot.status === 'refunded') this.markRefunded(orderNo, reqNo, existing.amount);
+      this.log(orderNo, 'refund_retry', snapshot.status, reqNo);
+      return { out_request_no: reqNo, status: snapshot.status === 'refunded' ? 'refunded' : existing.status, amount: existing.amount };
+    }
+
+    const refunded = this.db.prepare("SELECT COALESCE(SUM(CAST(amount AS REAL)), 0) AS total FROM refunds WHERE order_no = ? AND status = 'refunded'").get(orderNo) as { total: number };
+    if (centsOf(refunded.total.toFixed(2)) + centsOf(amount) > centsOf(order.amount)) {
+      throw new ApiError(409, '累计退款金额超过订单实付金额');
+    }
+
+    const snapshot = await this.provider.refund({ outTradeNo: orderNo, outRequestNo: reqNo, amount, reason: '用户申请退款' });
+    let status = snapshot.status;
+    if (status !== 'refunded') {
+      // fund_change 不为 Y 时必须用同一 out_request_no 复查，不能据此判定成功或失败。
+      const confirmed = await this.provider.refundQuery({ outTradeNo: orderNo, outRequestNo: reqNo }).catch(() => ({ status } as { status: 'refunded' | 'pending' | 'failed' }));
+      status = confirmed.status;
+    }
+    this.db.prepare('INSERT INTO refunds (out_request_no, order_no, amount, status, created_at) VALUES (?, ?, ?, ?, ?)')
+      .run(reqNo, orderNo, amount, status, new Date().toISOString());
+    if (status === 'refunded') this.markRefunded(orderNo, reqNo, amount);
+    this.log(orderNo, 'refund', status, reqNo);
+    return { out_request_no: reqNo, status, amount };
+  }
+
+  private markRefunded(orderNo: string, reqNo: string, amount: string): void {
+    this.db.exec('BEGIN');
+    try {
+      this.db.prepare("UPDATE refunds SET status = 'refunded' WHERE out_request_no = ?").run(reqNo);
+      this.db.prepare("UPDATE orders SET status = 'refunded' WHERE out_trade_no = ?").run(orderNo);
+      this.db.exec('COMMIT');
+    } catch (error) {
+      this.db.exec('ROLLBACK');
+      throw error;
+    }
+    this.log(orderNo, 'refund', 'refunded', amount);
+  }
+
+  /** 关闭未支付订单：先向支付宝确认是否其实已付款，再关单，避免把已付款订单关掉。 */
+  async closeOrder(orderNo: string): Promise<{ out_trade_no: string; status: OrderStatus }> {
+    const order = this.orderRow(orderNo);
+    if (!order) throw new ApiError(404, '订单不存在');
+    if (order.status !== 'pending') return { out_trade_no: orderNo, status: order.status };
+    await this.reconcile(order, 'close');
+    if (this.orderRow(orderNo)!.status === 'pending') {
+      await this.provider.close({ outTradeNo: orderNo });
+      this.close(orderNo);
+    }
+    return { out_trade_no: orderNo, status: this.orderRow(orderNo)!.status };
+  }
+
+  setEmailState(token: string, email: string, status: CardRow['email_status'], attempts?: number, error: string | null = null): void {    this.db.prepare('UPDATE cards SET email = ?, email_status = ?, email_attempts = COALESCE(?, email_attempts), email_error = ? WHERE token = ?')
       .run(email, status, attempts ?? null, error, token);
   }
 

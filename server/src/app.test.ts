@@ -11,8 +11,8 @@ import { score } from '../../frontend/src/lib/scoring';
 const config: Config = {
   env: 'test', port: 0, publicUrl: 'http://127.0.0.1:0', dataDir: './data', dbPath: ':memory:', price: '6.88',
   productName: '守护神兽 2027 · 专属数字收藏卡', orderTtlMinutes: 30, payment: 'mock', paymentMode: 'mock', emailMode: 'log',
-  alipay: { appId: 'app_1', privateKey: '', alipayPublicKey: '', gateway: '', sellerId: '2088' },
-  nowpay: { productId: '', skuId: '' }, smtpUrl: '', emailFrom: '守护神兽 2027 <no-reply@example.com>', frontendDist: './no-dist',
+  alipay: { appId: 'app_1', privateKey: '', alipayPublicKey: '', gateway: '', sellerId: '2088', keyType: 'PKCS1' },
+  nowpay: { productId: '', skuId: '' }, adminToken: 'test-admin-token', smtpUrl: '', emailFrom: '守护神兽 2027 <no-reply@example.com>', frontendDist: './no-dist',
 };
 
 let base = '';
@@ -126,4 +126,39 @@ test('未知订单与非法参数返回明确错误', async () => {
   assert.equal((await post('/api/order', { attempt_id: 'missing' })).status, 400);
   const broken = await fetch(`${base}/api/attempt`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: '{bad' });
   assert.equal(broken.status, 400);
+});
+
+test('退款与关单必须有后台口令，且退款金额不得超过实付', async () => {
+  const order = state.__order;
+  const noToken = await fetch(`${base}/api/order/${order}/refund`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ amount: '6.88' }) });
+  assert.equal(noToken.status, 401);
+  const wrongToken = await fetch(`${base}/api/order/${order}/refund`, { method: 'POST', headers: { 'Content-Type': 'application/json', 'x-admin-token': 'guess' }, body: JSON.stringify({ amount: '6.88' }) });
+  assert.equal(wrongToken.status, 401);
+
+  const over = await fetch(`${base}/api/order/${order}/refund`, { method: 'POST', headers: { 'Content-Type': 'application/json', 'x-admin-token': config.adminToken }, body: JSON.stringify({ amount: '7.00' }) });
+  assert.equal(over.status, 409);
+
+  const ok = await fetch(`${base}/api/order/${order}/refund`, { method: 'POST', headers: { 'Content-Type': 'application/json', 'x-admin-token': config.adminToken }, body: JSON.stringify({ amount: '6.88', out_request_no: 'r_test_1' }) });
+  assert.equal(ok.status, 200);
+  const refunded = await ok.json();
+  assert.equal(refunded.status, 'refunded');
+  assert.equal((await (await get(`/api/order/${order}`)).json()).status, 'refunded');
+
+  // 同一 out_request_no 重试走退款查询，不重复退款
+  const retry = await fetch(`${base}/api/order/${order}/refund`, { method: 'POST', headers: { 'Content-Type': 'application/json', 'x-admin-token': config.adminToken }, body: JSON.stringify({ amount: '6.88', out_request_no: 'r_test_1' }) });
+  assert.equal((await retry.json()).status, 'refunded');
+  const rows = ctx.db.prepare('SELECT COUNT(*) AS n FROM refunds WHERE order_no = ?').get(order) as { n: number };
+  assert.equal(rows.n, 1);
+});
+
+test('待支付订单可关单，已支付订单不会被关单', async () => {
+  const attempt = await (await post('/api/attempt', { answers: answers([2, 1, 0, 2, 1, 0, 2, 1, 0, 2, 1, 0]) })).json();
+  const created = await (await post('/api/order', { attempt_id: attempt.attempt_id })).json();
+  const closed = await fetch(`${base}/api/order/${created.out_trade_no}/close`, { method: 'POST', headers: { 'x-admin-token': config.adminToken } });
+  assert.equal(closed.status, 200);
+  assert.equal((await closed.json()).status, 'closed');
+  assert.equal((await (await get(`/api/order/${created.out_trade_no}`)).json()).status, 'closed');
+
+  const paid = await fetch(`${base}/api/order/${state.__order}/close`, { method: 'POST', headers: { 'x-admin-token': config.adminToken } });
+  assert.equal((await paid.json()).status, 'refunded');
 });

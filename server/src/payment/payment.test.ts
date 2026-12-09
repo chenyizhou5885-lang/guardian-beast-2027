@@ -12,8 +12,8 @@ function fixture() {
   const config: Config = {
     env: 'test', port: 0, publicUrl: 'https://example.test', dataDir: './data', dbPath: ':memory:', price: '6.88',
     productName: '守护神兽 2027 · 专属数字收藏卡', orderTtlMinutes: 30, payment: 'pagepay', paymentMode: 'sandbox', emailMode: 'log',
-    alipay: { appId: '2021000000000001', privateKey, alipayPublicKey: publicKey, gateway: 'https://openapi-sandbox.dl.alipaydev.com/gateway.do', sellerId: '2088000000000001' },
-    nowpay: { productId: '', skuId: '' }, smtpUrl: '', emailFrom: '', frontendDist: './no-dist',
+    alipay: { appId: '2021000000000001', privateKey, alipayPublicKey: publicKey, gateway: 'https://openapi-sandbox.dl.alipaydev.com/gateway.do', sellerId: '2088000000000001', keyType: 'PKCS8' },
+    nowpay: { productId: '', skuId: '' }, adminToken: '', smtpUrl: '', emailFrom: '', frontendDist: './no-dist',
   };
   return config;
 }

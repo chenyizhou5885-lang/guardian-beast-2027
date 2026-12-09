@@ -1,4 +1,10 @@
 import { createAlipayClient, responseBody, type PaymentProvider, type PaymentSnapshot } from './types';
+
+/** SDK 新版把业务字段展开成驼峰（tradeStatus / fundChange），旧文档是下划线；两种都读。 */
+function pick(data: Record<string, unknown>, name: string): unknown {
+  const camel = name.replace(/_([a-z])/g, (_m, c: string) => c.toUpperCase());
+  return data[name] !== undefined ? data[name] : data[camel];
+}
 import type { Config } from '../config';
 
 /**
@@ -17,11 +23,43 @@ export function createPagePayProvider(config: Config): PaymentProvider {
     async query({ outTradeNo }) {
       const result = await sdk.exec('alipay.trade.query', { bizContent: { out_trade_no: outTradeNo } });
       const data = responseBody(result);
-      const tradeStatus = String(data.trade_status ?? '');
-      const tradeNo = data.trade_no ? String(data.trade_no) : undefined;
+      const tradeStatus = String(pick(data, 'trade_status') ?? '');
+      const rawTradeNo = pick(data, 'trade_no');
+      const tradeNo = rawTradeNo === undefined ? undefined : String(rawTradeNo);
       if (tradeStatus === 'TRADE_SUCCESS' || tradeStatus === 'TRADE_FINISHED') return { status: 'paid', tradeNo };
       if (tradeStatus === 'TRADE_CLOSED') return { status: 'closed' };
       return { status: 'pending', tradeNo };
+    },
+    async refund({ outTradeNo, outRequestNo, amount, reason }) {
+      const result = await sdk.exec('alipay.trade.refund', {
+        bizContent: {
+          out_trade_no: outTradeNo,
+          refund_amount: amount,
+          out_request_no: outRequestNo,
+          ...(reason ? { refund_reason: reason } : {}),
+        },
+      });
+      const data = responseBody(result);
+      // fund_change=Y 才通常代表发生资金变化；N 或缺失时必须用同一 out_request_no 走退款查询确认。
+      if (String(pick(data, 'fund_change') ?? '') === 'Y') return { status: 'refunded', refundNo: String(pick(data, 'trade_no') ?? '') || undefined, amount };
+      return { status: 'pending', refundNo: outRequestNo, amount };
+    },
+    async refundQuery({ outTradeNo, outRequestNo }) {
+      const result = await sdk.exec('alipay.trade.fastpay.refund.query', {
+        bizContent: { out_trade_no: outTradeNo, out_request_no: outRequestNo },
+      });
+      const data = responseBody(result);
+      const refundStatus = String(pick(data, 'refund_status') ?? '');
+      const rawAmount = pick(data, 'refund_amount');
+      const amount = rawAmount === undefined ? undefined : String(rawAmount);
+      if (refundStatus === 'REFUND_SUCCESS') return { status: 'refunded', refundNo: outRequestNo, amount };
+      if (refundStatus) return { status: 'pending', refundNo: outRequestNo, amount };
+      return { status: 'failed', refundNo: outRequestNo, amount };
+    },
+    async close({ outTradeNo }) {
+      const result = await sdk.exec('alipay.trade.close', { bizContent: { out_trade_no: outTradeNo } });
+      responseBody(result);
+      return { closed: true };
     },
   };
 }
