@@ -1,3 +1,6 @@
+import { existsSync } from 'node:fs';
+import path from 'node:path';
+
 /**
  * 运行配置。所有密钥只从环境变量读取，缺失时在启动阶段直接报错，不使用示例值兜底。
  */
@@ -31,6 +34,12 @@ function required(name: string): string {
 
 function cleanUrl(value: string): string {
   return value.replace(/\/+$/, '');
+}
+
+/** 独立构建的页面在 frontend/dist/output；没有时退回 frontend/dist。两者都相对服务启动目录。 */
+function defaultFrontendDist(): string {
+  const standalone = '../frontend/dist/output';
+  return existsSync(path.join(standalone, 'index.html')) ? standalone : '../frontend/dist';
 }
 
 export function loadConfig(env = process.env): Config {
@@ -77,7 +86,7 @@ export function loadConfig(env = process.env): Config {
     nowpay: { productId: payment === 'nowpay' ? required('NOWPAY_PRODUCT_ID') : (env.NOWPAY_PRODUCT_ID ?? ''), skuId: env.NOWPAY_SKU_ID?.trim() ?? '' },
     smtpUrl,
     emailFrom: env.EMAIL_FROM?.trim() || '守护神兽 2027 <no-reply@localhost>',
-    frontendDist: env.FRONTEND_DIST ?? '../frontend/dist',
+    frontendDist: env.FRONTEND_DIST ?? defaultFrontendDist(),
   };
 }
 

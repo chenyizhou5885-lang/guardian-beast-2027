@@ -1,11 +1,11 @@
 // src/index.ts
 import { pathToFileURL } from "node:url";
-import path3 from "node:path";
+import path4 from "node:path";
 
 // src/app.ts
 import express from "express";
 import fs2 from "node:fs";
-import path2 from "node:path";
+import path3 from "node:path";
 
 // ../frontend/src/data/roles.ts
 var ROLE_ORDER = [
@@ -552,6 +552,8 @@ var Mailer = class {
 };
 
 // src/config.ts
+import { existsSync } from "node:fs";
+import path from "node:path";
 function required(name) {
   const value = process.env[name]?.trim();
   if (!value) throw new Error(`\u7F3A\u5C11\u73AF\u5883\u53D8\u91CF ${name}`);
@@ -559,6 +561,10 @@ function required(name) {
 }
 function cleanUrl(value) {
   return value.replace(/\/+$/, "");
+}
+function defaultFrontendDist() {
+  const standalone = "../frontend/dist/output";
+  return existsSync(path.join(standalone, "index.html")) ? standalone : "../frontend/dist";
 }
 function loadConfig(env = process.env) {
   const nodeEnv = env.NODE_ENV ?? "development";
@@ -601,7 +607,7 @@ function loadConfig(env = process.env) {
     nowpay: { productId: payment === "nowpay" ? required("NOWPAY_PRODUCT_ID") : env.NOWPAY_PRODUCT_ID ?? "", skuId: env.NOWPAY_SKU_ID?.trim() ?? "" },
     smtpUrl,
     emailFrom: env.EMAIL_FROM?.trim() || "\u5B88\u62A4\u795E\u517D 2027 <no-reply@localhost>",
-    frontendDist: env.FRONTEND_DIST ?? "../frontend/dist"
+    frontendDist: env.FRONTEND_DIST ?? defaultFrontendDist()
   };
 }
 function publicStatus(config) {
@@ -618,7 +624,7 @@ function publicStatus(config) {
 // src/db.ts
 import { DatabaseSync } from "node:sqlite";
 import fs from "node:fs";
-import path from "node:path";
+import path2 from "node:path";
 var SCHEMA = `
 CREATE TABLE IF NOT EXISTS attempts (
   id TEXT PRIMARY KEY, result_code TEXT NOT NULL, scores TEXT NOT NULL, answers TEXT NOT NULL, created_at TEXT NOT NULL
@@ -640,7 +646,7 @@ CREATE TABLE IF NOT EXISTS payment_events (
 );
 `;
 function openDb(dbPath) {
-  fs.mkdirSync(path.dirname(dbPath), { recursive: true });
+  fs.mkdirSync(path2.dirname(dbPath), { recursive: true });
   const db = new DatabaseSync(dbPath);
   db.exec("PRAGMA journal_mode = WAL; PRAGMA foreign_keys = ON;");
   db.exec(SCHEMA);
@@ -921,12 +927,12 @@ function createApp(config, db = openDb(config.dbPath), provider = createProvider
     if (!card || !isRoleCode(card.code)) throw new ApiError(404, "\u5206\u4EAB\u5185\u5BB9\u4E0D\u5B58\u5728");
     res.json(ROLES[card.code]);
   });
-  const dist = path2.resolve(config.frontendDist);
+  const dist = path3.resolve(config.frontendDist);
   if (fs2.existsSync(dist)) {
     app.use(express.static(dist, { index: "index.html", maxAge: "1h", immutable: false, setHeaders: (res, file) => {
       if (/[\\/]assets[\\/]/.test(file)) res.setHeader("Cache-Control", "public, max-age=31536000, immutable");
     } }));
-    app.get(/^(?!\/api\/|\/pay\/|\/mock-pay\/).*/, (_req, res) => res.sendFile(path2.join(dist, "index.html")));
+    app.get(/^(?!\/api\/|\/pay\/|\/mock-pay\/).*/, (_req, res) => res.sendFile(path3.join(dist, "index.html")));
   }
   app.use((req, res) => {
     res.status(404).json({ code: 404, message: "\u63A5\u53E3\u4E0D\u5B58\u5728" });
@@ -962,7 +968,7 @@ function startServer() {
   process.on("SIGINT", shutdown);
   return { ...context, server, stopRetry };
 }
-var entry = process.argv[1] ? pathToFileURL(path3.resolve(process.argv[1])).href : "";
+var entry = process.argv[1] ? pathToFileURL(path4.resolve(process.argv[1])).href : "";
 if (entry === import.meta.url) startServer();
 export {
   startServer
