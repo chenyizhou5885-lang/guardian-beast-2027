@@ -32,7 +32,7 @@ fi
 if [ -n "$DOMAIN" ]; then
   PUBLIC_URL="https://$DOMAIN"
 else
-  PUBLIC_URL="http://${TARGET#*@}:8787"
+  PUBLIC_URL="http://${TARGET#*@}"
 fi
 
 if [ "$MODE" = "real" ]; then
@@ -62,7 +62,7 @@ log "3/4 写入服务器配置（$MODE 模式）"
 if [ "$MODE" = "test" ]; then
   $SSH "$REMOTE" "cat > $APP_DIR/.env && chmod 600 $APP_DIR/.env" <<EOF
 NODE_ENV=test
-PORT=8787
+PORT=80
 PUBLIC_URL=$PUBLIC_URL
 DATA_DIR=$APP_DIR/data
 PAYMENT_PROVIDER=mock

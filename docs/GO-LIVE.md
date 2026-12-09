@@ -142,3 +142,20 @@ ssh-copy-id -i ~/.ssh/guardian2027.pub root@这里换成服务器公网IP
 - 即刻收的接入代码是按官方文档写的，在拿到真实密钥之前无法连接真实接口验证，第一次联调可能需要临时修正。
 - 域名实名认证可能延迟。延迟时网站仍可先用临时地址上线。
 - 模拟支付不是真实收款。测试模式下页面会保留「测试环境」标识，提交材料里也会如实说明。
+
+## 7. 实际部署记录（2026-12-09 15:40 完成）
+
+- 服务器：阿里云轻量应用服务器「Ubuntu-mkxq」，中国香港，Ubuntu 24.04，2 vCPU / 2 GiB / 40 GiB ESSD，公网 IP `47.76.108.105`
+- 登录方式：密钥对 `guardian2027`（公钥已绑定实例，私钥在本机 `~/.ssh/guardian2027`）
+- 防火墙：控制台「防火墙」新增 TCP 8787 规则（80 / 443 / 22 / ICMP 为原有规则），网站实际跑在 80 端口
+- 部署命令：`bash scripts/deploy.sh root@47.76.108.105 test`
+- 服务：systemd `guardian-beast`，已 enable（开机自启），运行用户 guardian，数据落在 `/opt/guardian-beast/data/guardian.sqlite`
+- 当前模式：测试模式（`payment_provider=mock`、`email_mode=log`，`is_real_money=false`）；页面保留「测试环境」标识，模拟支付不扣款
+- 已验证（公网实测）：首页 200、`/api/health` 200、`/result/abc` 200（前端回退正常）、`/api/quiz` 12 题；
+  完整链路 测评提交 → 创建订单 → 模拟支付 302 → 订单 paid → 收藏卡 ready（串号 `GB2027-FATE-00001`、分享码 8 位）→ `/api/email` accepted → `/api/role/<share_code>` 正常 → 错误分享码 404
+- 未验证：真实支付宝收款、真实邮件送达（缺 .env 中的支付宝与 SMTP 凭证）、手机端由本人实测
+
+部署期间修掉的两个坑（已提交）：
+
+1. 独立构建原本走妙搭产物整理插件，在 vite 8 下 `closeBundle` 读不到 `dist/client`，构建失败 → 改为 `STANDALONE_BUILD=true` 时直接把站点构建到 `frontend/dist/output`，不经过该插件。
+2. 部署脚本 rsync 用了 `--exclude 'data'`，把 `frontend/src/data`（题目数据）一起排掉了，服务器构建报找不到 `@/data/questions` → 改为 `--exclude '/data'`（只排除项目根目录的数据目录）。

@@ -73,6 +73,8 @@ fi
 # ---------- 3. 构建前端与后端 ----------
 cd "$APP_DIR"
 [ -f .env ] || { echo "缺少 $APP_DIR/.env" >&2; exit 1; }
+APP_PORT="$(sed -n 's/^PORT=//p' .env | head -1)"
+APP_PORT="${APP_PORT:-8787}"
 
 log "安装依赖并构建前端（约 2–5 分钟）"
 cd frontend
@@ -119,6 +121,7 @@ ExecStart=$NODE_BIN $APP_DIR/server/dist/index.js
 Restart=always
 RestartSec=3
 User=guardian
+AmbientCapabilities=CAP_NET_BIND_SERVICE
 
 [Install]
 WantedBy=multi-user.target
@@ -130,10 +133,10 @@ systemctl restart "$SERVICE_NAME"
 
 log "等待服务启动"
 for _ in $(seq 1 30); do
-  if curl -fsS --max-time 2 http://127.0.0.1:8787/api/health 2>/dev/null; then echo; break; fi
+  if curl -fsS --max-time 2 http://127.0.0.1:$APP_PORT/api/health 2>/dev/null; then echo; break; fi
   sleep 1
 done
-if ! curl -fsS --max-time 2 http://127.0.0.1:8787/api/health >/dev/null 2>&1; then
+if ! curl -fsS --max-time 2 http://127.0.0.1:$APP_PORT/api/health >/dev/null 2>&1; then
   echo "服务没有正常启动，日志如下：" >&2
   journalctl -u "$SERVICE_NAME" -n 30 --no-pager >&2 || tail -30 "$APP_DIR/server/preview.log" >&2
   exit 1
@@ -141,7 +144,7 @@ fi
 
 # 阿里云 Ubuntu 镜像默认未开启系统防火墙；如果开了，放行 8787 端口
 if command -v ufw >/dev/null 2>&1 && ufw status 2>/dev/null | grep -q "Status: active"; then
-  ufw allow 8787/tcp >/dev/null
+  ufw allow "$APP_PORT/tcp" >/dev/null
 fi
 
 log "部署完成"
