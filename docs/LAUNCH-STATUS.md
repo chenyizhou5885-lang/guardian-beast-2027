@@ -42,7 +42,7 @@ SMTP_URL="smtp://127.0.0.1:2525" PORT=18081 …   # 服务端按真实 SMTP 配�
 | 项目 | 值 |
 |---|---|
 | 商户订单号 | `GBMXFZOE8CRI3CUVHFH2MTHP` |
-| 支付宝交易号 | `2026120922001437591450193632` |
+| 支付宝交易号 | `20261209220014…0193632` |
 | 金额 | ¥6.88 |
 | 下单 → 支付 | 18:32:24 创建 → 18:33:56 收到异步通知并通过验签（`payment_events`：`source=notify outcome=paid`） |
 | 发卡 | `GB2027-WISDOM-00002`，收藏页 `/c/y8yqf8mjrekcdjeau3p49se9jqvvdnmu` 返回 200 |
