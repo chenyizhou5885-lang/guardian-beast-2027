@@ -101,8 +101,16 @@ function collectRoutePaths(srcDir: string): string[] {
   return [...paths];
 }
 
-export default defineConfig(({ command }) => ({
-  plugins: [react(), tailwindcss(), miaodaOutputPlugin(), sparkJsonPlugin()],
+export default defineConfig(({ command }) => {
+  // 独立部署（自己的服务器/容器）：直接把完整站点构建到 dist/output，不经过妙搭产物整理
+  const standalone = process.env.STANDALONE_BUILD === 'true';
+  return {
+  plugins: [
+    react(),
+    tailwindcss(),
+    ...(standalone ? [] : [miaodaOutputPlugin()]),
+    sparkJsonPlugin(),
+  ],
   // 生产构建：JS/CSS 引用带 CDN 前缀（无 CDN 时退回 base path）；dev 恒为 /
   base: command === 'build' ? cdnPrefix || basePath : '/',
   define: {
@@ -115,6 +123,7 @@ export default defineConfig(({ command }) => ({
     },
   },
   build: {
-    outDir: 'dist/client',
+    outDir: standalone ? 'dist/output' : 'dist/client',
   },
-}));
+  };
+});

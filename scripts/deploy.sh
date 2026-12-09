@@ -54,7 +54,7 @@ $SSH "$REMOTE" 'echo 登录成功'
 log "2/4 上传代码（不含密钥与依赖包）"
 rsync -az --delete \
   --exclude '.git' --exclude 'node_modules' --exclude 'dist' --exclude '.env' \
-  --exclude 'data' --exclude '*.sqlite*' --exclude 'frontend/_backup' --exclude 'frontend/qa' \
+  --exclude '/data' --exclude '*.sqlite*' --exclude 'frontend/_backup' --exclude 'frontend/qa' \
   -e "ssh ${SSH_OPTS[*]}" "$REPO_DIR/" "$REMOTE:$APP_DIR/"
 rsync -az -e "ssh ${SSH_OPTS[*]}" "$REPO_DIR/scripts/server-setup.sh" "$REMOTE:$APP_DIR/scripts/server-setup.sh"
 
