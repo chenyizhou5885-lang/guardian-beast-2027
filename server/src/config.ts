@@ -36,10 +36,19 @@ function cleanUrl(value: string): string {
   return value.replace(/\/+$/, '');
 }
 
-/** 独立构建的页面在 frontend/dist/output；没有时退回 frontend/dist。两者都相对服务启动目录。 */
+/**
+ * 查找构建好的页面目录。服务可能从项目根目录或 server/ 目录启动，两个位置都找一遍。
+ * 独立构建的页面在 frontend/dist/output，没有时退回 frontend/dist。
+ */
 function defaultFrontendDist(): string {
-  const standalone = '../frontend/dist/output';
-  return existsSync(path.join(standalone, 'index.html')) ? standalone : '../frontend/dist';
+  const roots = [process.cwd(), path.resolve(import.meta.dirname, '../..')];
+  for (const root of roots) {
+    for (const dir of ['frontend/dist/output', 'frontend/dist']) {
+      const candidate = path.join(root, dir);
+      if (existsSync(path.join(candidate, 'index.html'))) return candidate;
+    }
+  }
+  return path.join(roots[0], 'frontend/dist');
 }
 
 export function loadConfig(env = process.env): Config {

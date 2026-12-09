@@ -563,8 +563,14 @@ function cleanUrl(value) {
   return value.replace(/\/+$/, "");
 }
 function defaultFrontendDist() {
-  const standalone = "../frontend/dist/output";
-  return existsSync(path.join(standalone, "index.html")) ? standalone : "../frontend/dist";
+  const roots = [process.cwd(), path.resolve(import.meta.dirname, "../..")];
+  for (const root of roots) {
+    for (const dir of ["frontend/dist/output", "frontend/dist"]) {
+      const candidate = path.join(root, dir);
+      if (existsSync(path.join(candidate, "index.html"))) return candidate;
+    }
+  }
+  return path.join(roots[0], "frontend/dist");
 }
 function loadConfig(env = process.env) {
   const nodeEnv = env.NODE_ENV ?? "development";
